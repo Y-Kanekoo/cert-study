@@ -8,7 +8,7 @@ import {
   weakTopics,
 } from '../shared/study';
 import { filterPracticeQuestions, type WrongPeriod } from '../shared/filters';
-import { dueQueue, qualityForAttempt, updateSrs } from '../shared/sm2';
+import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { isCorrectChoice, selectedIndices } from '../shared/grading';
 import { inSubtree, topicMap } from '../shared/content';
 import { serializeAttemptsCsv } from '../shared/csv';
@@ -22,7 +22,7 @@ import {
   type Session,
   type Syllabus,
 } from '../shared/types';
-import { choiceLabel, homeStats, remainingMs } from './logic';
+import { availableReviewQueue, choiceLabel, homeStats, remainingMs } from './logic';
 
 type Content = { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 type RunMode = 'practice' | 'review' | 'retention' | 'mock';
@@ -224,7 +224,7 @@ function shell(body: string): void {
   root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${banner ? `<div class="banner banner-${bannerTone}" role="status">${esc(banner)}</div>` : ''}<main>${body}</main>${renderLegalFooter(content.exam)}</div>`;
 }
 function home(): void {
-  const stats = homeStats(progress, new Date());
+  const stats = homeStats(progress, new Date(), content.questions);
   const source = content.syllabus.source;
   const notes = content.exam.notes.length
     ? `<section class="panel notes-panel"><h3>試験の目安・注記</h3><ul class="notes-list">${content.exam.notes.map((note) => `<li>${esc(note)}</li>`).join('')}</ul></section>`
@@ -316,8 +316,7 @@ function review(): void {
     renderRun();
     return;
   }
-  const ids = new Set(content.questions.map((q) => q.id));
-  const due = dueQueue(progress.srs, now()).filter((s) => ids.has(s.questionId));
+  const due = availableReviewQueue(progress.srs, now(), content.questions);
   shell(
     `<h2>復習</h2><div class="panel"><p>期限が来た問題: ${due.length}問</p><button class="btn" id="start-review" ${due.length ? '' : 'disabled'}>復習を始める</button></div>`,
   );

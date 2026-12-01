@@ -1,9 +1,19 @@
 import { dueQueue } from '../shared/sm2';
-import type { Progress } from '../shared/types';
+import type { Progress, Question, SrsState } from '../shared/types';
+
+export function availableReviewQueue(
+  states: SrsState[],
+  at: string,
+  questions: readonly Pick<Question, 'id'>[],
+): SrsState[] {
+  const ids = new Set(questions.map((question) => question.id));
+  return dueQueue(states, at).filter((state) => ids.has(state.questionId));
+}
 
 export function homeStats(
   progress: Progress,
   at: Date,
+  questions?: readonly Pick<Question, 'id'>[],
 ): {
   due: number;
   retentionRate: number | null;
@@ -22,8 +32,10 @@ export function homeStats(
     streak++;
     day.setDate(day.getDate() - 1);
   }
+  const time = at.toISOString();
+  const due = questions ? availableReviewQueue(progress.srs, time, questions) : dueQueue(progress.srs, time);
   return {
-    due: dueQueue(progress.srs, at.toISOString()).length,
+    due: due.length,
     retentionRate: checks.length ? checks.filter((check) => check.correct).length / checks.length : null,
     answered: attempts.length,
     accuracy: attempts.length ? attempts.filter((attempt) => attempt.correct).length / attempts.length : null,
