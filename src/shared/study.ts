@@ -1,6 +1,8 @@
+import { qualityForAttempt, updateSrs } from './sm2';
 import type {
   Attempt,
   MockConfig,
+  Progress,
   Question,
   RetentionCheck,
   Session,
@@ -10,6 +12,25 @@ import type {
 } from './types';
 import { inSubtree, topicMap } from './content';
 
+/** 解答を履歴へ追加し、復習状態と定着チェックを更新する */
+export function applyAttempts(target: Progress, attempts: Attempt[]): void {
+  for (const attempt of attempts) {
+    target.attempts.push(attempt);
+    const index = target.srs.findIndex((state) => state.questionId === attempt.questionId);
+    const previous = index < 0 ? undefined : target.srs[index];
+    const quality = qualityForAttempt(attempt);
+    const state = updateSrs(previous, attempt.questionId, quality, attempt.createdAt);
+    if (index < 0) target.srs.push(state);
+    else target.srs[index] = state;
+    if (attempt.mode === 'retention')
+      target.retentionChecks.push({
+        questionId: attempt.questionId,
+        gapDays: attempt.gapDays ?? 7,
+        correct: attempt.correct,
+        createdAt: attempt.createdAt,
+      });
+  }
+}
 export function selectRetention(
   states: SrsState[],
   questions: Question[],

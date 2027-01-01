@@ -1,6 +1,5 @@
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { topicMap } from '../shared/content';
-import { isCorrectChoice } from '../shared/grading';
 import {
   matchesIfNoneMatch,
   renderIconSvg,
@@ -20,6 +19,7 @@ import type {
   SrsState,
   Syllabus,
 } from '../shared/types';
+import { IMPORT_LIMITS, isObject, validateAttempt, validateSession } from '../shared/validation';
 import { listSitemapPaths, renderQuestionPage, renderTopicPage } from './ssr';
 
 declare const __EXAM__: ExamId;
@@ -100,15 +100,6 @@ function json(url: URL, value: unknown, status = 200, extra: Record<string, stri
 function fail(url: URL, message: string, status = 400, extra: Record<string, string> = {}): Response {
   return json(url, { error: message }, status, extra);
 }
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-function date(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
-}
-function integer(value: unknown, min: number, max: number): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-}
 async function parseBody(request: Request): Promise<unknown> {
   try {
     return await request.json();
@@ -128,56 +119,8 @@ async function authorized(request: Request, url: URL, env: Env): Promise<Respons
   for (let i = 0; i < 32; i++) diff |= actual[i] ^ expected[i];
   return diff === 0 ? null : fail(url, 'トークンが正しくありません', 401, VARY_AUTH);
 }
-function validateAttempt(value: unknown): value is Attempt {
-  if (!isObject(value) || typeof value.questionId !== 'string' || !questions.has(value.questionId))
-    return false;
-  const q = questions.get(value.questionId)!;
-  if (
-    !['practice', 'review', 'retention', 'mock'].includes(String(value.mode)) ||
-    typeof value.correct !== 'boolean' ||
-    !integer(value.elapsedMs, 0, 86400000) ||
-    !date(value.createdAt)
-  )
-    return false;
-  if (q.type === 'mcq') {
-    if (!integer(value.choice, 0, 3) && value.choice !== null) return false;
-    if (value.correct !== (value.choice === q.answer)) return false;
-    if (value.selfScore != null) return false;
-  }
-  if (q.type === 'multi') {
-    if (!integer(value.choice, 0, (1 << (q.choices?.length ?? 0)) - 1) && value.choice !== null) return false;
-    if (value.correct !== isCorrectChoice(q, value.choice as number | null)) return false;
-    if (value.selfScore != null) return false;
-  }
-  if (
-    q.type === 'self' &&
-    (!integer(value.selfScore, 0, 2) || value.correct !== value.selfScore >= 1 || value.choice != null)
-  )
-    return false;
-  if (value.lowConfidence !== undefined && typeof value.lowConfidence !== 'boolean') return false;
-  return value.mode === 'retention'
-    ? integer(value.gapDays, 3, 30) && [3, 7, 14, 30].includes(value.gapDays)
-    : value.gapDays == null;
-}
-function validateSession(value: unknown): value is Session {
-  return (
-    isObject(value) &&
-    (value.kind === 'practice' || value.kind === 'mock') &&
-    (value.mockId === undefined ||
-      value.mockId === null ||
-      (typeof value.mockId === 'string' && content.exam.mockExams.some((m) => m.id === value.mockId))) &&
-    date(value.startedAt) &&
-    date(value.finishedAt) &&
-    integer(value.total, 0, 1000) &&
-    integer(value.correct, 0, value.total) &&
-    typeof value.scoreRatio === 'number' &&
-    value.scoreRatio >= 0 &&
-    value.scoreRatio <= 1 &&
-    Math.abs(value.scoreRatio - (value.total ? value.correct / value.total : 0)) < 0.0001 &&
-    (value.passed === undefined || value.passed === null || typeof value.passed === 'boolean') &&
-    isObject(value.detail)
-  );
-}
+const isAttempt = (value: unknown): value is Attempt => validateAttempt(value, questions);
+const isSession = (value: unknown): value is Session => validateSession(value, content.exam.mockExams);
 function rowSrs(row: Record<string, unknown>): SrsState {
   return {
     questionId: String(row.question_id),
@@ -501,13 +444,13 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (request.method === 'POST' && path === '/api/attempts') {
       const body = await parseBody(request);
       const items = Array.isArray(body) ? body : [body];
-      if (!items.length || items.length > 500 || !items.every(validateAttempt))
+      if (!items.length || items.length > 500 || !items.every(isAttempt))
         return reject('解答データが不正です');
       return reply({ states: await recordAttempts(env.DB, items as Attempt[]) });
     }
     if (request.method === 'POST' && path === '/api/sessions') {
       const body = await parseBody(request);
-      if (!validateSession(body)) return reject('セッションデータが不正です');
+      if (!isSession(body)) return reject('セッションデータが不正です');
       await writeBatches(env.DB, [sessionStatement(env.DB, body)]);
       return reply({ ok: true });
     }
@@ -517,10 +460,10 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         !isObject(body) ||
         !Array.isArray(body.attempts) ||
         !Array.isArray(body.sessions) ||
-        body.attempts.length > 5000 ||
-        body.sessions.length > 1000 ||
-        !body.attempts.every(validateAttempt) ||
-        !body.sessions.every(validateSession)
+        body.attempts.length > IMPORT_LIMITS.attempts ||
+        body.sessions.length > IMPORT_LIMITS.sessions ||
+        !body.attempts.every(isAttempt) ||
+        !body.sessions.every(isSession)
       )
         return reject('取り込みデータが不正です');
       const attempts = body.attempts as Attempt[];

@@ -1,14 +1,49 @@
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import type { ProgressBackup } from '../src/shared/backup';
+import type { Attempt, ExamId, Progress, Session } from '../src/shared/types';
 import {
   answerCurrent,
   contentFor,
   currentQuestion,
   expect,
   openExam,
+  progressFor,
+  resetExam,
   screenshot,
   startPractice,
   test,
 } from './fixtures';
-import { exams } from './targets';
+import { baseURL, exams, testToken } from './targets';
+
+async function exportJson(page: Page): Promise<ProgressBackup> {
+  const download = page.waitForEvent('download');
+  await page.locator('#export').click();
+  return JSON.parse(await readFile(await (await download).path(), 'utf8')) as ProgressBackup;
+}
+/** 確認画面を承諾して復元し、その文言を返す */
+async function restoreJson(page: Page, value: unknown): Promise<string> {
+  let message = '';
+  page.once('dialog', (dialog) => {
+    message = dialog.message();
+    void dialog.accept();
+  });
+  await chooseJson(page, JSON.stringify(value));
+  await expect(page.getByRole('status')).toContainText('履歴を復元しました');
+  return message;
+}
+async function chooseJson(page: Page, text: string): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#restore-local').click();
+  await (
+    await chooser
+  ).setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+}
+const stored = (page: Page, exam: ExamId, name: string): Promise<unknown> =>
+  page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key) ?? 'null') as unknown,
+    `cert-study:${exam}:${name}`,
+  );
 
 for (const exam of exams) {
   test.describe(`${exam} ブックマーク`, () => {
@@ -50,6 +85,119 @@ for (const exam of exams) {
       await expect(button).toHaveAttribute('aria-pressed', 'false');
       await page.locator('#end-run').click();
       await expect(page.locator('#practice-form')).toContainText('ブックマークのみ（0問）');
+    });
+  });
+}
+
+for (const exam of exams) {
+  test.describe(`${exam} 履歴の復元`, () => {
+    test.beforeEach(async ({ request }) => resetExam(request, exam));
+
+    test('書き出した JSON をリセット後に復元し、不正なファイルは拒否する', async ({
+      page,
+      request,
+    }, testInfo) => {
+      const content = await contentFor(request, exam);
+      await openExam(page, exam);
+      await startPractice(page);
+      await page.locator('#bookmark').click();
+      const question = await answerCurrent(page, content, 'wrong');
+      await expect(page.locator('.feedback')).toBeVisible();
+      await page.getByRole('link', { name: '設定' }).click();
+      const file = await exportJson(page);
+      expect(file).toMatchObject({ schemaVersion: 1, exam, source: 'local', bookmarks: [question.id] });
+      const before = await stored(page, exam, 'progress');
+
+      let message = '';
+      page.once('dialog', (dialog) => {
+        message = dialog.message();
+        void dialog.accept();
+      });
+      await page.locator('#reset').click();
+      expect(message).toContain('ブックマーク');
+      await expect.poll(() => stored(page, exam, 'progress')).toBeNull();
+      expect(await stored(page, exam, 'bookmarks')).toBeNull();
+
+      expect(await restoreJson(page, file)).toContain('解答: 0件 → 1件');
+      expect(await stored(page, exam, 'progress')).toEqual(before);
+      expect(await stored(page, exam, 'bookmarks')).toEqual([question.id]);
+
+      const other = exams.find((value) => value !== exam);
+      for (const text of ['{', JSON.stringify({ ...file, exam: other })]) {
+        await chooseJson(page, text);
+        await expect(page.getByRole('status')).toContainText('バックアップを復元できません');
+        expect(await stored(page, exam, 'progress')).toEqual(before);
+      }
+      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth)).toBe(true);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await screenshot(page, exam, 'settings-restore-dark', testInfo.project.name);
+    });
+
+    test('[RV-1/RV-3] サーバーの書き出しを端末へ復元し、取り込んでも D1 の履歴が増えない', async ({
+      page,
+      request,
+    }) => {
+      const content = await contentFor(request, exam);
+      const [first, second] = content.questions.filter((item) => item.type === 'mcq');
+      const answer = (day: number, rest: Partial<Attempt>): Attempt => ({
+        questionId: first.id,
+        mode: 'practice',
+        correct: true,
+        choice: first.answer,
+        elapsedMs: 20000,
+        createdAt: `2026-10-0${day}T00:00:00.000Z`,
+        ...rest,
+      });
+      const session: Session = {
+        kind: 'mock',
+        mockId: content.exam.mockExams[0].id,
+        startedAt: '2026-10-07T00:00:00.000Z',
+        finishedAt: '2026-10-07T01:00:00.000Z',
+        total: 2,
+        correct: 1,
+        scoreRatio: 0.5,
+        passed: false,
+        detail: { mode: 'mock', questionIds: [first.id, second.id], flaggedIds: [] },
+      };
+      const seeded = await request.post(`${baseURL(exam)}/api/import`, {
+        headers: { Authorization: `Bearer ${testToken}` },
+        data: {
+          attempts: [
+            answer(1, { lowConfidence: true }),
+            answer(5, { mode: 'retention', gapDays: 3 }),
+            answer(6, { questionId: second.id, choice: second.answer }),
+          ],
+          sessions: [session],
+        },
+      });
+      expect(seeded.ok()).toBe(true);
+      const before = await progressFor(request, exam);
+
+      await openExam(page, exam, true);
+      await expect(page.locator('#restore-local')).toBeDisabled();
+      const file = await exportJson(page);
+      expect(file).toMatchObject({ source: 'server', attempts: before.attempts });
+
+      await openExam(page, exam);
+      await page.getByRole('link', { name: '設定' }).click();
+      expect(await restoreJson(page, file)).toContain('『自信なし』の記録が含まれない');
+      const local = (await stored(page, exam, 'progress')) as Progress;
+      expect(local.attempts.map((item) => item.gapDays ?? null)).toEqual([null, 3, null]);
+      expect(local.retentionChecks).toEqual(before.retentionChecks);
+
+      const imports: string[] = [];
+      page.on('request', (item) => {
+        if (item.url().endsWith('/api/import')) imports.push(item.url());
+      });
+      await page.locator('[name="token"]').fill(testToken);
+      await page.getByRole('button', { name: '保存して接続' }).click();
+      await expect(page.getByText('現在: サーバー保存')).toBeVisible();
+      await page.locator('#import').click();
+      await expect(page.getByRole('status')).toContainText('取り込み対象の新しい履歴はありませんでした');
+      expect(imports).toEqual([]);
+      expect(await stored(page, exam, 'progress')).toBeNull();
+      expect(await progressFor(request, exam)).toEqual(before);
+      await resetExam(request, exam);
     });
   });
 }

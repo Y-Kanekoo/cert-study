@@ -1,5 +1,15 @@
 import {
+  RESTORE_LIMITS,
+  RestoreError,
+  diffProgressForImport,
+  parseBackup,
+  planRestore,
+  type ProgressBackup,
+  type RestoreMode,
+} from '../shared/backup';
+import {
   aggregateTopics,
+  applyAttempts,
   composeMock,
   mockTypes,
   retentionRates,
@@ -8,7 +18,6 @@ import {
   weakTopics,
 } from '../shared/study';
 import { filterPracticeQuestions, type WrongPeriod } from '../shared/filters';
-import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { isCorrectChoice, selectedIndices } from '../shared/grading';
 import { formatTopicLabel, inSubtree, topicMap } from '../shared/content';
 import { serializeAttemptsCsv } from '../shared/csv';
@@ -22,6 +31,7 @@ import {
   type Session,
   type Syllabus,
 } from '../shared/types';
+import { IMPORT_LIMITS } from '../shared/validation';
 import { activeBookmarks, parseRawBookmarks, toggleBookmark } from './bookmarks';
 import {
   CONTINUE_LIMIT,
@@ -32,6 +42,7 @@ import {
   remainingMs,
   resolveDeepLink,
 } from './logic';
+import { restoreConfirmation, restoreNotices, writeAll } from './restore';
 
 type Content = { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 type RunMode = 'practice' | 'review' | 'retention' | 'mock';
@@ -72,6 +83,7 @@ let bannerTone: 'info' | 'warn' = 'info';
 let run: Run | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 let progressRevision = 0;
+let importing = false;
 const $ = <T extends Element = Element>(selector: string): T | null => document.querySelector<T>(selector);
 const pct = (value: number | null): string => (value === null ? '—' : `${Math.round(value * 100)}%`);
 const now = (): string => new Date().toISOString();
@@ -190,24 +202,6 @@ async function connect(): Promise<void> {
     );
   }
 }
-function applyAttempts(target: Progress, attempts: Attempt[]): void {
-  for (const attempt of attempts) {
-    target.attempts.push(attempt);
-    const index = target.srs.findIndex((state) => state.questionId === attempt.questionId);
-    const previous = index < 0 ? undefined : target.srs[index];
-    const quality = qualityForAttempt(attempt);
-    const state = updateSrs(previous, attempt.questionId, quality, attempt.createdAt);
-    if (index < 0) target.srs.push(state);
-    else target.srs[index] = state;
-    if (attempt.mode === 'retention')
-      target.retentionChecks.push({
-        questionId: attempt.questionId,
-        gapDays: attempt.gapDays ?? 7,
-        correct: attempt.correct,
-        createdAt: attempt.createdAt,
-      });
-  }
-}
 function refreshIfIdle(): void {
   if (!run) render();
 }
@@ -253,6 +247,81 @@ async function persistSession(session: Session): Promise<void> {
   }
   progress.sessions.push(session);
   saveLocal();
+  refreshIfIdle();
+}
+/** 端末の履歴のうち、サーバーにない分だけを取り込む */
+async function importLocal(): Promise<void> {
+  // 同じタブでの二重送信を防ぐ。別のタブや端末との同時実行までは防げない。
+  if (importing) return;
+  importing = true;
+  const button = $<HTMLButtonElement>('#import');
+  if (button) button.disabled = true;
+  try {
+    const raw = localStorage.getItem(localKey());
+    const local = localProgress();
+    const revision = progressRevision;
+    let latest = await api<Progress>('/api/progress');
+    const { attempts, sessions, skippedAttempts, skippedSessions } = diffProgressForImport(local, latest);
+    if (attempts.length > IMPORT_LIMITS.attempts || sessions.length > IMPORT_LIMITS.sessions)
+      throw new Error(
+        `新しい履歴が 1 回の取り込みの上限（解答 ${IMPORT_LIMITS.attempts}件・セッション ${IMPORT_LIMITS.sessions}件）を超えています`,
+      );
+    const hasNew = attempts.length > 0 || sessions.length > 0;
+    if (hasNew) await api('/api/import', 'POST', { attempts, sessions });
+    // 取り込み中に端末へ追加された履歴があれば消さない。次回も重複は除かれる。
+    if (localStorage.getItem(localKey()) === raw) localStorage.removeItem(localKey());
+    if (hasNew) latest = await api<Progress>('/api/progress');
+    if (revision === progressRevision && mode === 'server') progress = latest;
+    setBanner(
+      hasNew
+        ? `ローカル履歴を取り込みました（新規 解答 ${attempts.length}件・セッション ${sessions.length}件／重複除外 ${skippedAttempts + skippedSessions}件）。`
+        : '取り込み対象の新しい履歴はありませんでした（サーバーと同期済み）。',
+      'info',
+    );
+  } catch (error) {
+    alert(error instanceof Error ? error.message : '取り込みに失敗しました');
+  } finally {
+    importing = false;
+    refreshIfIdle();
+  }
+}
+/** 書き出した JSON を端末の履歴へ戻す。検証と再計算がすべて終わるまで、現在の履歴には触れない */
+async function restoreLocal(file: File, restoreMode: RestoreMode): Promise<void> {
+  const ensureLocal = (): void => {
+    if (mode !== 'local')
+      throw new RestoreError('サーバー接続へ切り替わったためローカル復元を中止しました。');
+  };
+  try {
+    if (file.size > RESTORE_LIMITS.bytes)
+      throw new RestoreError('バックアップを復元できません: ファイルが 10 MiB を超えています');
+    const data = parseBackup(await file.text(), {
+      exam: content.exam.exam,
+      questions: content.questions,
+      mockExams: content.exam.mockExams,
+    });
+    ensureLocal();
+    const current = { progress: localProgress(), bookmarks: storedBookmarks() };
+    const plan = planRestore(data, restoreMode, current);
+    if (!confirm(restoreConfirmation(restoreMode, data, current, plan))) return;
+    ensureLocal();
+    writeAll(localStorage, [
+      [localKey(), JSON.stringify(plan.progress)],
+      ...(plan.bookmarks ? [[bookmarksKey(), JSON.stringify(plan.bookmarks)] as const] : []),
+    ]);
+    progress = plan.progress;
+    const notices = restoreNotices(data);
+    setBanner(
+      [`履歴を復元しました（解答 ${progress.attempts.length}件）。`, ...notices].join(' '),
+      notices.length ? 'warn' : 'info',
+    );
+  } catch (error) {
+    setBanner(
+      error instanceof RestoreError
+        ? error.message
+        : 'ファイルを処理できませんでした。履歴は変更していません。',
+      'warn',
+    );
+  }
   refreshIfIdle();
 }
 function navigate(target: string): void {
@@ -813,7 +882,7 @@ function analytics(): void {
 function settings(): void {
   const local = localProgress();
   shell(
-    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p><p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
+    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && !importing && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>JSON から復元</h3><label class="form">復元の方法<select id="restore-mode"><option value="replace">現在の履歴を上書きする</option><option value="merge">現在の履歴に追加する（重複は除く）</option></select></label><div class="actions"><button class="btn secondary" id="restore-local" ${mode === 'local' ? '' : 'disabled'}>JSON ファイルを選ぶ</button><input type="file" id="restore-file" accept=".json,application/json" aria-label="復元する JSON ファイル" hidden></div><p class="muted">${mode === 'local' ? '書き出した JSON の履歴とブックマークを、この端末に戻します。' : 'ローカル保存モードで利用できます（サーバー接続中は利用できません）'}</p></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p><p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
   );
   $('#token-form')?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -824,26 +893,41 @@ function settings(): void {
   $('#gap')?.addEventListener('change', (event) =>
     localStorage.setItem(gapKey(), (event.target as HTMLSelectElement).value),
   );
-  $('#import')?.addEventListener('click', () => {
-    void (async () => {
-      try {
-        await api('/api/import', 'POST', { attempts: local.attempts, sessions: local.sessions });
-        localStorage.removeItem(localKey());
-        progress = await api<Progress>('/api/progress');
-        setBanner('ローカル履歴を取り込みました。', 'info');
-        render();
-      } catch (error) {
-        alert(error instanceof Error ? error.message : '取り込みに失敗しました');
-      }
-    })();
+  $('#import')?.addEventListener('click', () => void importLocal());
+  $('#restore-local')?.addEventListener('click', () => $<HTMLInputElement>('#restore-file')?.click());
+  $('#restore-file')?.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const restoreMode =
+      ($('#restore-mode') as HTMLSelectElement | null)?.value === 'merge' ? 'merge' : 'replace';
+    // 同じファイルを続けて選んでも change が起きるよう、終わったら選択を空に戻す。
+    void restoreLocal(file, restoreMode).finally(() => (input.value = ''));
   });
   $('#export')?.addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(progress, null, 2)], { type: 'application/json' });
+    const backup: ProgressBackup = {
+      schemaVersion: 1,
+      exam: content.exam.exam,
+      source: mode,
+      ...progress,
+      bookmarks: storedBookmarks(),
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = `${content.exam.exam}-progress.json`;
     link.click();
     URL.revokeObjectURL(link.href);
+    if (
+      progress.attempts.length > IMPORT_LIMITS.attempts ||
+      progress.sessions.length > IMPORT_LIMITS.sessions
+    ) {
+      setBanner(
+        'JSON を書き出しました（サーバー取り込みの 1 回あたり上限を超える件数のため、ローカル復元用として保管してください）。',
+        'warn',
+      );
+      refreshBanner();
+    }
   });
   $('#export-csv')?.addEventListener('click', () => {
     const blob = new Blob([serializeAttemptsCsv(progress.attempts, content.questions, content.syllabus)], {
