@@ -8,12 +8,13 @@
 content/<exam>/syllabus.json   シラバスツリー（大分類→中分類→小分類 / 章→節→学習目的）
 content/<exam>/exam.json       試験メタ情報・模擬試験の構成
 content/<exam>/questions/*.json 問題バンク（schema: content/schema/question.schema.json）
-src/shared/                    型・SM-2・採点・模擬試験の抽出ロジック（純関数、テスト対象）
+src/shared/                    型・SM-2・採点・模擬試験の抽出・SEO と法務表記の生成（純関数、テスト対象）
 src/worker/                    Worker（API ルーティング、認証、D1 アクセス、HTML 配信）
 src/client/                    フロントエンド（依存なしの TypeScript SPA、esbuild でバンドル）
-scripts/validate-content.ts    コンテンツ検証（スキーマ・ID 重複・topic 存在・答え範囲など）
+scripts/validate-content.ts    コンテンツ検証（スキーマ・ID 重複・topic 存在・答え範囲・exam.json の公開 URL と法務表記など）
 scripts/stats.ts               検証済み・全件の収録状況を集計
-scripts/build.ts               dist/<exam>/worker.js を生成（クライアント JS/CSS/HTML と verified 問題を埋め込み）
+scripts/build-worker.ts        クライアント JS/CSS/HTML と verified 問題を埋め込んだ Worker を生成（ファイルへは書かない）
+scripts/build.ts               生成結果を dist/<exam>/worker.js に書き出す
 migrations/                    D1 マイグレーション
 wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 ```
@@ -33,10 +34,14 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 | Method | Path | 認証 | 内容 |
 | --- | --- | --- | --- |
-| GET | `/` ほか非 API パス | なし | SPA の HTML |
-| GET | `/app.js`, `/app.css`, `/manifest.webmanifest` | なし | 埋め込みアセット |
-| GET | `/api/health` | なし | `{ok, exam, questionCount, version}` |
-| GET | `/api/content` | なし | `{exam, syllabus, questions}`（verified のみ） |
+| GET / HEAD | `/` | なし | SPA の HTML（メタ情報・JSON-LD・起動前の初期 HTML を含む） |
+| GET / HEAD | `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md` | なし | 埋め込みアセット |
+| GET / HEAD | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | なし | クローラ向け情報とアイコン |
+| GET / HEAD | `/index.html` | なし | 301 で `/` へ転送 |
+| GET / HEAD | `/favicon.ico` | なし | 204（アイコンは `/icon.svg`） |
+| GET / HEAD | 上記以外の非 API パス | なし | 404 の HTML（`noindex`） |
+| GET / HEAD | `/api/health` | なし | `{ok, exam, questionCount, version}` |
+| GET / HEAD | `/api/content` | なし | `{exam, syllabus, questions}`（verified のみ） |
 | GET | `/api/auth/check` | 要 | トークン検証 |
 | POST | `/api/attempts` | 要 | 解答記録（複数可）。SRS 状態を更新して返す |
 | GET | `/api/progress` | 要 | 問題ごとの SRS 状態・集計・セッション履歴 |
@@ -44,8 +49,31 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 | POST | `/api/import` | 要 | localStorage の履歴を一括取り込み |
 | DELETE | `/api/progress` | 要 | リセット（確認用ヘッダ `X-Confirm: reset` 必須） |
 
-入力は全て検証（questionId がバンクに存在するか、mode 列挙値、数値範囲）。エラーは JSON `{error}`。
+入力は全て検証（questionId がバンクに存在するか、mode 列挙値、数値範囲）。API と 405 のエラーは JSON `{error}`。
 複数選択の `choice` は元の選択肢位置をビットにした整数（`1 << index` の和）。未回答は `null` とし、Worker は範囲と `correct` の一致を検証する。
+
+### 公開 URL と HTTPS
+
+- canonical・`og:url`・JSON-LD・サイトマップの URL は `exam.json` の `publicUrl` だけから作る。リクエストのホストは使わない。`publicUrl` は `npm run validate` で検証する。
+- `publicUrl` のホストへの平文 HTTP は、API を含めて 301 で HTTPS へ転送する。同じホストの HTTPS 応答にだけ `Strict-Transport-Security` を付ける。`localhost` などほかのホストは対象外。
+
+### キャッシュ
+
+| 対象 | `Cache-Control` | 備考 |
+| --- | --- | --- |
+| `/`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
+| `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | `public, max-age=3600` | `ETag` が一致すれば 304 |
+| `/index.html` / `/favicon.ico` | `public, max-age=3600` / `public, max-age=86400` | `ETag` なし |
+| 上記以外（ヘルス・認証・進捗・書き込み・エラー・HTTPS 転送） | `no-store` | `ETag` なし。認証を通る API は 401 / 503 を含めて `Vary: Authorization` を付ける |
+
+- `/api/content` と `/sources.md` には `X-Robots-Tag: noindex` を付ける。
+- `ETag` はビルドハッシュと資源名から作る。ビルドハッシュは Worker を仮のハッシュで一度バンドルした出力の SHA-256 で、問題・画面・Worker のどれを変えても変わる。
+
+### 画面とリンクの制約
+
+- ナビの外に新しく置くリンクの名前には、ナビの項目名と「学習」「模擬」「進捗」を含めない（E2E の部分一致ロケーターと衝突するため）。ホームの出典リンクは原典名に「シラバス」を含む既存の例外で、E2E はナビ内に絞って操作する。姉妹アプリ名は `npm run validate` で検証する。
+- `exam.json` の SEO・法務項目には、試験実施団体との関係を誤認させる語（`src/shared/seo.ts` の `FORBIDDEN_LEGAL_WORDS`）を使わない。
+- CSP を緩めないため、インラインの `style` と実行可能な `script` は使わない。
 
 ## 4. D1 スキーマ
 
