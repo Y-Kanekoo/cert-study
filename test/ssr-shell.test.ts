@@ -66,5 +66,7 @@ it('問題ページと分野ページの HTML を、共通シェルの一般化�
     ...[...topics.values()].map((nodes) => renderTopicPage(nodes, content, 'https://x.example', topics)),
   ];
   // main（3117771）の出力から求めた値。雛形を意図して変えるときだけ、差分を確かめて更新する。
-  expect(createHash('sha256').update(pages.join('\0')).digest('hex')).toBe('d1dc26ef27e67af0496f4e4955ec9c6bc0721d9903357ad0a5a6c4c7590b8f6e');
+  expect(createHash('sha256').update(pages.join('\0')).digest('hex')).toBe(
+    'd1dc26ef27e67af0496f4e4955ec9c6bc0721d9903357ad0a5a6c4c7590b8f6e',
+  );
 });
