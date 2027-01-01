@@ -12,6 +12,7 @@ import { dueQueue, qualityForAttempt, updateSrs } from '../shared/sm2';
 import { isCorrectChoice, selectedIndices } from '../shared/grading';
 import { inSubtree, topicMap } from '../shared/content';
 import { serializeAttemptsCsv } from '../shared/csv';
+import { defaultDisclaimer, escapeHtml as esc, renderLegalFooter } from '../shared/seo';
 import {
   emptyProgress,
   type Attempt,
@@ -52,14 +53,10 @@ let content: Content;
 let progress: Progress = emptyProgress();
 let mode: 'local' | 'server' = 'local';
 let banner = '';
+let bannerTone: 'info' | 'warn' = 'info';
 let run: Run | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 let progressRevision = 0;
-const esc = (value: unknown): string =>
-  String(value ?? '').replace(
-    /[&<>"']/g,
-    (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char,
-  );
 const $ = <T extends Element = Element>(selector: string): T | null => document.querySelector<T>(selector);
 const pct = (value: number | null): string => (value === null ? '—' : `${Math.round(value * 100)}%`);
 const now = (): string => new Date().toISOString();
@@ -114,25 +111,31 @@ async function api<T>(
   }
   return (await response.json()) as T;
 }
+function setBanner(message: string, tone: typeof bannerTone): void {
+  banner = message;
+  bannerTone = tone;
+}
 async function connect(): Promise<void> {
   if (!token()) {
     mode = 'local';
     progress = localProgress();
-    banner = 'ローカルモードです。履歴はこの端末に保存されます。';
+    setBanner('ローカルモードです。履歴はこの端末に保存されます。', 'info');
     return;
   }
   try {
     await api('/api/auth/check');
     progress = await api<Progress>('/api/progress');
     mode = 'server';
-    banner = '';
+    setBanner('', 'info');
   } catch (error) {
     mode = 'local';
     progress = localProgress();
-    banner =
+    setBanner(
       error instanceof Error && error.message === '認証が設定されていません'
         ? 'サーバー認証が未設定のため、ローカルモードで保存しています。'
-        : 'サーバーに接続できないため、ローカルモードで保存しています。トークンを確認してください。';
+        : 'サーバーに接続できないため、ローカルモードで保存しています。トークンを確認してください。',
+      'warn',
+    );
   }
 }
 function applyAttempts(target: Progress, attempts: Attempt[]): void {
@@ -159,7 +162,7 @@ function refreshIfIdle(): void {
 function switchToLocal(): void {
   mode = 'local';
   progress = localProgress();
-  banner = '保存に失敗したため、今回の履歴と以降の履歴をこの端末に保存します。';
+  setBanner('保存に失敗したため、今回の履歴と以降の履歴をこの端末に保存します。', 'warn');
 }
 async function persistAttempts(attempts: Attempt[]): Promise<void> {
   if (mode === 'server') {
@@ -218,13 +221,16 @@ function nav(): string {
   return `<nav class="nav" aria-label="メイン">${items.map(([id, title]) => `<a href="#${id}" ${page() === id ? 'aria-current="page"' : ''}>${title}</a>`).join('')}</nav>`;
 }
 function shell(body: string): void {
-  root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${banner ? `<div class="banner" role="status">${esc(banner)}</div>` : ''}<main>${body}</main></div>`;
+  root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${banner ? `<div class="banner banner-${bannerTone}" role="status">${esc(banner)}</div>` : ''}<main>${body}</main>${renderLegalFooter(content.exam)}</div>`;
 }
 function home(): void {
   const stats = homeStats(progress, new Date());
   const source = content.syllabus.source;
+  const notes = content.exam.notes.length
+    ? `<section class="panel notes-panel"><h3>試験の目安・注記</h3><ul class="notes-list">${content.exam.notes.map((note) => `<li>${esc(note)}</li>`).join('')}</ul></section>`
+    : '';
   shell(
-    `<h2>学習ダッシュボード</h2><div class="grid cards"><div class="card"><span>今日の復習</span><strong>${stats.due}問</strong></div><div class="card"><span>定着率</span><strong>${pct(stats.retentionRate)}</strong></div><div class="card"><span>解答数</span><strong>${stats.answered}問</strong></div><div class="card"><span>正答率</span><strong>${pct(stats.accuracy)}</strong></div><div class="card"><span>連続学習日数</span><strong>${stats.streak}日</strong></div></div><div class="actions"><button class="btn" data-go="practice">練習</button><button class="btn" data-go="review">復習</button><button class="btn" data-go="retention">定着チェック</button><button class="btn secondary" data-go="mock">模擬試験</button><button class="btn secondary" data-go="syllabus">シラバス</button><button class="btn secondary" data-go="analytics">分析</button></div><p class="source">基準: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name)} ${esc(source.version)}（公式PDF）</a></p>${content.questions.length ? '' : '<p class="panel">検証済みの問題はまだありません。シラバスは閲覧できます。</p>'}`,
+    `<h2>学習ダッシュボード</h2><div class="grid cards"><div class="card"><span>今日の復習</span><strong>${stats.due}問</strong></div><div class="card"><span>定着率</span><strong>${pct(stats.retentionRate)}</strong></div><div class="card"><span>解答数</span><strong>${stats.answered}問</strong></div><div class="card"><span>正答率</span><strong>${pct(stats.accuracy)}</strong></div><div class="card"><span>連続学習日数</span><strong>${stats.streak}日</strong></div></div><div class="actions"><button class="btn" data-go="practice">練習</button><button class="btn" data-go="review">復習</button><button class="btn" data-go="retention">定着チェック</button><button class="btn secondary" data-go="mock">模擬試験</button><button class="btn secondary" data-go="syllabus">シラバス</button><button class="btn secondary" data-go="analytics">分析</button></div><p class="source">基準: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name)} ${esc(source.version)}（公式PDF）</a></p>${notes}${content.questions.length ? '' : '<p class="panel">検証済みの問題はまだありません。シラバスは閲覧できます。</p>'}`,
   );
   bindGo();
 }
@@ -726,7 +732,7 @@ function analytics(): void {
 function settings(): void {
   const local = localProgress();
   shell(
-    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p></section></div>`,
+    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p><p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
   );
   $('#token-form')?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -743,7 +749,7 @@ function settings(): void {
         await api('/api/import', 'POST', { attempts: local.attempts, sessions: local.sessions });
         localStorage.removeItem(localKey());
         progress = await api<Progress>('/api/progress');
-        banner = 'ローカル履歴を取り込みました。';
+        setBanner('ローカル履歴を取り込みました。', 'info');
         render();
       } catch (error) {
         alert(error instanceof Error ? error.message : '取り込みに失敗しました');
