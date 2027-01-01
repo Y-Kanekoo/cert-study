@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { updateSrs, dueQueue } from '../src/shared/sm2';
+import { MAX_INTERVAL_DAYS, updateSrs, dueQueue } from '../src/shared/sm2';
 import {
   aggregateTopics,
   composeMock,
@@ -9,7 +9,7 @@ import {
   weakTopics,
 } from '../src/shared/study';
 import { leafIds, validateQuestionLinks } from '../src/shared/content';
-import type { Attempt, Question, Syllabus } from '../src/shared/types';
+import type { Attempt, Question, SrsState, Syllabus } from '../src/shared/types';
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8')) as T;
 const fe = read<Syllabus>('content/fe/syllabus.json');
@@ -27,6 +27,34 @@ describe('共有ロジック', () => {
     expect(failed.lapses).toBe(1);
     expect(failed.ease).toBeGreaterThanOrEqual(1.3);
     expect(dueQueue([failed], '2026-10-04T00:00:00.000Z')).toHaveLength(1);
+  });
+  it.each([3, 4, 5])('[RV-4] 品質 %i で 5,000 回連続正解しても間隔が上限で止まる', (quality) => {
+    let state: SrsState | undefined;
+    let previous = 0;
+    for (let index = 0; index < 5000; index++) {
+      const at = new Date(Date.UTC(2026, 9, 1) + index * 60000).toISOString();
+      state = updateSrs(state, 'q', quality, at);
+      expect(state.intervalDays).toBeLessThanOrEqual(MAX_INTERVAL_DAYS);
+      expect(Date.parse(state.dueAt) - Date.parse(at)).toBe(state.intervalDays * 86400000);
+      // 品質 3 は ease が下限まで下がるが、間隔が縮むことはない。
+      expect(state.intervalDays).toBeGreaterThanOrEqual(previous);
+      previous = state.intervalDays;
+      if (index === 29 && quality > 3) expect(state.intervalDays).toBe(MAX_INTERVAL_DAYS);
+    }
+    expect(state).toMatchObject({ intervalDays: 36500, repetitions: 5000, lapses: 0 });
+    // 上限に達した後でも、誤答すれば翌日の復習に戻る。
+    expect(updateSrs(state, 'q', 1, '2027-01-01T00:00:00.000Z')).toMatchObject({
+      intervalDays: 1,
+      dueAt: '2027-01-02T00:00:00.000Z',
+    });
+  });
+  it('壊れた間隔の値からも有効な次回日時を求める', () => {
+    const first = updateSrs(undefined, 'q', 5, '2026-10-01T00:00:00.000Z');
+    for (const intervalDays of [Infinity, NaN, 1e12]) {
+      const state = updateSrs({ ...first, repetitions: 5, intervalDays }, 'q', 5, '2026-10-01T00:00:00.000Z');
+      expect(state.intervalDays).toBe(MAX_INTERVAL_DAYS);
+      expect(Number.isFinite(Date.parse(state.dueAt))).toBe(true);
+    }
   });
   it('重みと不足補充で模擬試験を重複なく構成する', () => {
     const config = {
