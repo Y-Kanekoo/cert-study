@@ -1,6 +1,13 @@
 import { build, type Plugin } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { topicMap, topicQuestionCounts } from '../src/shared/content';
+import {
+  guideModeOf,
+  sanitizeResourcesForBundle,
+  type ExamResources,
+  type GuideMode,
+} from '../src/shared/resources';
 import {
   buildHomeJsonLd,
   escapeHtml,
@@ -12,7 +19,12 @@ import type { ExamConfig, Question, Syllabus } from '../src/shared/types';
 
 // ファイルへ書き出さない純粋なビルド処理。dist/ への出力は scripts/build.ts が担う。
 export type BuildAssets = { appJs: string; appCss: string; html: string; sources: string };
-export type ExamContent = { config: ExamConfig; syllabus: Syllabus; questions: Question[] };
+export type ExamContent = {
+  config: ExamConfig;
+  syllabus: Syllabus;
+  questions: Question[];
+  resources?: ExamResources;
+};
 
 const MAX_WORKER_BYTES = 1_000_000;
 /** 確定ハッシュと同じ 16 文字にして、1 パス目と 2 パス目のバイト長をそろえる */
@@ -44,6 +56,7 @@ export function renderIndexHtml(
   config: ExamConfig,
   syllabus: Syllabus,
   questionCount: number,
+  { guideMode = 'none' }: { guideMode?: GuideMode } = {},
 ): string {
   const origin = siteOrigin(config);
   const values: Record<string, string> = {
@@ -53,6 +66,7 @@ export function renderIndexHtml(
     DESCRIPTION: escapeHtml(config.seoDescription ?? config.appTitle),
     CANONICAL: escapeHtml(`${origin}/`),
     JSON_LD: safeJsonLd(buildHomeJsonLd(config, origin)),
+    GUIDE_LINK: guideMode,
     INITIAL_HTML: renderHomeBootFallback(config, syllabus, questionCount, true),
   };
   // 1 回の走査と関数置換により、値に含まれる「$&」や別の目印が再展開されるのを防ぐ。
@@ -80,19 +94,26 @@ export function renderManifest(config: ExamConfig): string {
  * 画面・問題・Worker のどれを変えても全 ETag が変わり、同じ入力なら同じ出力になる。
  */
 export async function buildWorker(
-  { config, syllabus, questions }: ExamContent,
+  { config, syllabus, questions, resources }: ExamContent,
   assets: BuildAssets,
   plugins: Plugin[] = [],
 ): Promise<{ code: Uint8Array; buildHash: string }> {
   const verified = questions.filter((q) => q.status === 'verified');
+  const topicIds = new Set(topicQuestionCounts(verified, topicMap(syllabus)).keys());
+  const bundledResources = resources && sanitizeResourcesForBundle(resources, topicIds);
   const define = {
     __EXAM__: JSON.stringify(config.exam),
-    __HTML__: JSON.stringify(renderIndexHtml(assets.html, config, syllabus, verified.length)),
+    __HTML__: JSON.stringify(
+      renderIndexHtml(assets.html, config, syllabus, verified.length, {
+        guideMode: guideModeOf(bundledResources),
+      }),
+    ),
     __APP_JS__: JSON.stringify(assets.appJs),
     __APP_CSS__: JSON.stringify(assets.appCss.replace('#1e6fd9', config.themeColor)),
     __MANIFEST__: JSON.stringify(renderManifest(config)),
     __SOURCES__: JSON.stringify(assets.sources),
     __CONTENT__: JSON.stringify({ exam: config, syllabus, questions: verified }),
+    __RESOURCES__: bundledResources ? JSON.stringify(bundledResources) : 'undefined',
   };
   const bundle = async (buildHash: string): Promise<Uint8Array> => {
     const result = await build({

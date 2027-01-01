@@ -33,6 +33,8 @@ export class ClientPage {
   };
   form: Record<string, string> = {};
   downloads: Blob[] = [];
+  /** index.html の data-guide 属性 */
+  guide: string | undefined;
   private hash: string;
   private elements = new Map<string, FakeElement>();
   private listeners = new Map<string, Listener[]>();
@@ -47,7 +49,7 @@ export class ClientPage {
 
   async load(): Promise<this> {
     vi.resetModules();
-    const root = {};
+    const root = this.guide === undefined ? {} : { dataset: { guide: this.guide } };
     Object.defineProperties(root, {
       innerHTML: {
         get: () => this.html,

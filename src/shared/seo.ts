@@ -130,6 +130,7 @@ export function renderLlmsTxt(
   syllabus: Syllabus,
   questions: readonly Question[],
   origin: string,
+  { guideLabel = '' }: { guideLabel?: string } = {},
 ): string {
   const counts = topicQuestionCounts(questions, topicMap(syllabus));
   const topicLines = (nodes: SyllabusNode[], depth = 0): string =>
@@ -157,7 +158,7 @@ ${exam.copyrightNotice ? `\n${exam.copyrightNotice}\n` : ''}
 ## ページ
 
 - [トップ](${origin}/): 演習アプリ本体
-- [出典一覧](${origin}/sources.md): 参考にした公開文書と版
+${guideLabel ? `- [${guideLabel}](${origin}/guide): 試験概要・学習計画・参考情報\n` : ''}- [出典一覧](${origin}/sources.md): 参考にした公開文書と版
 
 ${siblings ? `## 姉妹アプリ\n\n${siblings}\n` : ''}## 収録分野
 

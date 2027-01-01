@@ -39,7 +39,8 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 | GET / HEAD | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | なし | クローラ向け情報とアイコン |
 | GET / HEAD | `/q/:id` | なし | 問題ページ（SSR）。問題・選択肢・解説・関連問題 |
 | GET / HEAD | `/topics/:id` | なし | 分野ページ（SSR）。下位の分野と収録問題の一覧 |
-| GET / HEAD | `/q/:id/`, `/topics/:id/` | なし | 実在する ID だけ 308 で末尾スラッシュなしへ転送。未知の ID は 404 |
+| GET / HEAD | `/guide` | なし | 試験ガイド（SSR）。試験概要・制度の移行・進め方・参考情報。`resources.json` がない試験では 404 |
+| GET / HEAD | `/q/:id/`, `/topics/:id/`, `/guide/` | なし | 実在するページだけ 308 で末尾スラッシュなしへ転送。それ以外は 404 |
 | GET / HEAD | `/index.html` | なし | 301 で `/` へ転送 |
 | GET / HEAD | `/favicon.ico` | なし | 204（アイコンは `/icon.svg`） |
 | GET / HEAD | 上記以外の非 API パス | なし | 404 の HTML（`noindex`） |
@@ -58,10 +59,22 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 ### 公開ページ（SSR）と外部リンク
 
 - `/q/:id` と `/topics/:id` は Worker に埋め込んだ問題だけで描画し、D1 を使わない。JavaScript なしで読め、解答は `details` で開く。
-- サイトマップと `llms.txt` には、トップ・1 問以上ある分野・全問題を載せる。0 問の分野は両方から除外し、ページには `noindex, follow` を付ける。
-- 構造化データは `BreadcrumbList` と `LearningResource` だけにする。問題文・選択肢・解説は必ず `escapeHtml` / `safeJsonLd` を通す。
+- サイトマップと `llms.txt` には、トップ・試験ガイド・1 問以上ある分野・全問題を載せる。0 問の分野は両方から除外し、ページには `noindex, follow` を付ける。
+- 構造化データは `BreadcrumbList` と `LearningResource`（試験ガイドは `Article`）だけにする。問題文・選択肢・解説は必ず `escapeHtml` / `safeJsonLd` を通す。
 - アプリは起動時に `/#practice?question=<id>`（公開ページ）、`/?q=<id>`（外部リンク）、`/?utm_content=<id>`（X の投稿）の順に調べ、該当する 1 問を元の選択肢の順序で始める。指定は `history.replaceState` で URL から消し、再読み込みによる再出題と履歴の重複を防ぐ。無効な ID は `/` に戻す。
 - 公開ページからアプリへのリンクは `#` 形式だけを使う。`/?q=` は同じ内容の URL を増やすため、公開ページとサイトマップには載せない。
+
+### 試験ガイドと参考教材
+
+`content/<exam>/resources.json` が `/guide` の内容になる。成果報酬リンクを承認なしに公開しないため、同じ規則を 3 か所で確かめる。
+
+1. `npm run validate`: スキーマと `scripts/resources.ts` の規則。未承認の商用枠（`pending_human_approval`）に URL があればエラーにする。承認済みの商用枠には `affiliateUrl`・`approvedAt`・`approvedBy` が必要。
+2. ビルド: `sanitizeResourcesForBundle` が許可した項目だけを写し直す。未承認の商用枠と承認の記録は Worker に入れない。
+3. 描画: `renderGuidePage` がリンクを出す直前に行き先をもう一度確かめる。
+
+- 公的資料のリンクは `OFFICIAL_ALLOWED_HOSTS` と完全に一致するホストの https URL だけを認め、クエリ・認証情報・ポート指定を拒否する。ホストの追加は PR で確認する。
+- 承認済みの商用枠が 1 件以上あるときだけ、`h1` の直下の広告表示・「参考教材」の欄・`PR` の印を出し、リンクに `rel="sponsored"` を付ける。アプリからのリンク名も「試験ガイド」から「試験ガイド・参考教材」に変わる。
+- アプリは HTML の `data-guide` 属性で導線の有無を判断する。`/api/content` には含めない。
 
 ### 公開 URL と HTTPS
 
@@ -72,7 +85,7 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 | 対象 | `Cache-Control` | 備考 |
 | --- | --- | --- |
-| `/`, `/q/:id`, `/topics/:id`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
+| `/`, `/guide`, `/q/:id`, `/topics/:id`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
 | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | `public, max-age=3600` | `ETag` が一致すれば 304 |
 | `/index.html`・末尾スラッシュの 308 / `/favicon.ico` | `public, max-age=3600` / `public, max-age=86400` | `ETag` なし |
 | 上記以外（ヘルス・認証・進捗・書き込み・エラー・HTTPS 転送） | `no-store` | `ETag` なし。認証を通る API は 401 / 503 を含めて `Vary: Authorization` を付ける |

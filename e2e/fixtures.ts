@@ -85,6 +85,20 @@ export async function screenshot(page: Page, exam: ExamId, step: string, project
   });
 }
 
+/** 読み込み前から CSP 違反を記録し、後で一覧を返す関数を作る */
+export async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const violations: string[] = [];
+    Object.assign(window, { cspViolations: violations });
+    document.addEventListener('securitypolicyviolation', (event) =>
+      violations.push(`${event.violatedDirective}: ${event.blockedURI}`),
+    );
+  });
+  return () => page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations);
+}
+export const fitsWidth = (page: Page): Promise<boolean> =>
+  page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth);
+
 export async function currentQuestion(page: Page, content: Content): Promise<Question> {
   const text = (await page.locator('.question').textContent())?.trim();
   const question = content.questions.find((item) => item.question.trim() === text);

@@ -1,0 +1,80 @@
+{
+  "exam": "jstqb",
+  "updatedAt": "2027-01-02",
+  "title": "JSTQB Foundation Level（FL）の試験ガイド",
+  "seoDescription": "JSTQB Foundation Level（FL）の試験構成、知識レベル K1〜K3 の違い、全64学習目的を順に身につける進め方をまとめた無料ガイドです。シラバスへのリンクと、オリジナル問題での演習手順を紹介します。",
+  "overview": [
+    "JSTQB Foundation Level は40問・60分の試験で、65%（26問）以上の正解で合格です。四肢択一が中心で、一部に複数選択があります。",
+    "シラバス Version 2023V4.0.J02 には64の学習目的があり、K1（記憶）、K2（理解）、K3（適用）の知識レベルが付いています。"
+  ],
+  "roadmap": [
+    {
+      "phase": "1. 用語と考え方を押さえる",
+      "goal": "第1章から第3章の用語を、自分の言葉で説明できるようにします。",
+      "recommendedAction": "シラバスの章ごとに問題を解き、選択肢ごとの解説で似た用語の違いを確かめます。",
+      "linkPath": "/#syllabus"
+    },
+    {
+      "phase": "2. テスト技法を使って解く",
+      "goal": "同値分割法や境界値分析などの K3 の問題を、手順どおりに解けるようにします。",
+      "recommendedAction": "第4章と第5章を重点的に練習し、計算や表の作り方を解説で確かめます。",
+      "linkPath": "/#practice"
+    },
+    {
+      "phase": "3. 時間を計って仕上げる",
+      "goal": "40問・60分の形式で、正答率65%を安定して超えることを目指します。",
+      "recommendedAction": "本番形式の模擬試験を解き、章別の結果から復習する章を決めます。",
+      "linkPath": "/#mock"
+    }
+  ],
+  "resources": [
+    {
+      "id": "jstqb-syllabus",
+      "category": "official_reference",
+      "title": "Foundation Level シラバス 日本語版（Version 2023V4.0.J02）",
+      "provider": "JSTQB®",
+      "description": "学習目的と用語の原典です。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.jstqb.jp/dl/JSTQB-SyllabusFoundation_VersionV40.J02.pdf"
+    },
+    {
+      "id": "jstqb-site",
+      "category": "official_reference",
+      "title": "JSTQB® ウェブサイト",
+      "provider": "JSTQB®",
+      "description": "国内の試験日程とシラバスの案内です。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.jstqb.jp/"
+    },
+    {
+      "id": "istqb-site",
+      "category": "official_reference",
+      "title": "ISTQB® ウェブサイト",
+      "provider": "ISTQB®",
+      "description": "国際版の資格体系とシラバスの案内です（英語）。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://istqb.org/"
+    },
+    {
+      "id": "jstqb-book-1",
+      "category": "book",
+      "title": "参考書",
+      "provider": "未定",
+      "description": "人の承認後に掲載する教材の枠です。承認されるまで公開ページには出ません。",
+      "isCommercial": true,
+      "approvalStatus": "pending_human_approval"
+    },
+    {
+      "id": "jstqb-course-1",
+      "category": "course",
+      "title": "講座",
+      "provider": "未定",
+      "description": "人の承認後に掲載する教材の枠です。承認されるまで公開ページには出ません。",
+      "isCommercial": true,
+      "approvalStatus": "pending_human_approval"
+    }
+  ]
+}

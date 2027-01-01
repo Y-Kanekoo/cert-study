@@ -11,9 +11,13 @@ type Crumb = { name: string; path: string };
 const MAX_RELATED = 5;
 
 /** サイトマップに載せるパス。中身のない 0 問のトピックは自動で除外する */
-export function listSitemapPaths(syllabus: Syllabus, questions: readonly Question[]): string[] {
+export function listSitemapPaths(
+  syllabus: Syllabus,
+  questions: readonly Question[],
+  extraPaths: readonly string[] = [],
+): string[] {
   const counts = topicQuestionCounts(questions, topicMap(syllabus));
-  const paths = ['/'];
+  const paths = ['/', ...extraPaths];
   walkSyllabus(syllabus.tree, (node) => {
     if (counts.has(node.id)) paths.push(`/topics/${node.id}`);
   });

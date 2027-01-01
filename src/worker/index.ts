@@ -1,5 +1,6 @@
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { topicMap } from '../shared/content';
+import { guideLabel, guideModeOf, type ExamResources } from '../shared/resources';
 import {
   matchesIfNoneMatch,
   renderIconSvg,
@@ -20,6 +21,7 @@ import type {
   Syllabus,
 } from '../shared/types';
 import { IMPORT_LIMITS, isObject, validateAttempt, validateSession } from '../shared/validation';
+import { renderGuidePage } from './guide';
 import { listSitemapPaths, renderQuestionPage, renderTopicPage } from './ssr';
 
 declare const __EXAM__: ExamId;
@@ -30,6 +32,7 @@ declare const __MANIFEST__: string;
 declare const __SOURCES__: string;
 declare const __CONTENT__: { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 declare const __BUILD_HASH__: string | undefined;
+declare const __RESOURCES__: ExamResources | undefined;
 
 type Env = { DB: D1Database; TOKEN_SHA256: string; EXAM?: string };
 const D1_MAX_BOUND_PARAMS = 100;
@@ -37,7 +40,9 @@ const content = __CONTENT__;
 const contentJson = JSON.stringify(content);
 const questions = new Map(content.questions.map((q) => [q.id, q]));
 const topics = topicMap(content.syllabus);
-const sitemapPaths = listSitemapPaths(content.syllabus, content.questions);
+// 単体テストなどビルドを経ない実行では未定義になる。その場合 /guide は公開しない。
+const resources = typeof __RESOURCES__ === 'object' && __RESOURCES__ !== null ? __RESOURCES__ : null;
+const sitemapPaths = listSitemapPaths(content.syllabus, content.questions, resources ? ['/guide'] : []);
 const CONTENT_ROUTE = /^\/(q|topics)\/([A-Za-z0-9._-]+)(\/?)$/;
 // 単体テストなどビルドを経ない実行では未定義になる。
 const BUILD_HASH = typeof __BUILD_HASH__ === 'string' && __BUILD_HASH__ ? __BUILD_HASH__ : 'dev';
@@ -311,26 +316,30 @@ async function progress(db: D1Database): Promise<Progress> {
   };
 }
 /**
- * 問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの問題だけで描画する。
+ * 試験ガイド・問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの内容だけで描画する。
  * 未知の ID に If-None-Match: * が付いても 304 にしないよう、存在の確認を先に行う。
  */
 function handleContentPage(request: Request, url: URL): Response | null {
+  const moved = (path: string): Response =>
+    new Response(null, {
+      status: 308,
+      headers: { ...baseHeaders(url), Location: path, 'Cache-Control': STATIC_META_CACHE },
+    });
+  const page = (render: () => string, etagKey: string): Response =>
+    publicCached(request, url, render, 'text/html; charset=utf-8', etagKey);
+  if (resources && url.pathname === '/guide/') return moved('/guide');
+  if (resources && url.pathname === '/guide')
+    return page(() => renderGuidePage(resources, content, canonicalOrigin, topics), 'guide');
   const match = CONTENT_ROUTE.exec(url.pathname);
   if (!match) return null;
   const [, kind, id, slash] = match;
   const question = kind === 'q' ? questions.get(id) : undefined;
   const pathNodes = kind === 'topics' ? topics.get(id) : undefined;
   if (!question && !pathNodes) return null;
-  if (slash)
-    return new Response(null, {
-      status: 308,
-      headers: { ...baseHeaders(url), Location: `/${kind}/${id}`, 'Cache-Control': STATIC_META_CACHE },
-    });
-  const render = (): string =>
-    question
-      ? renderQuestionPage(question, content, canonicalOrigin, topics)
-      : renderTopicPage(pathNodes!, content, canonicalOrigin, topics);
-  return publicCached(request, url, render, 'text/html; charset=utf-8', `${question ? 'q' : 't'}-${id}`);
+  if (slash) return moved(`/${kind}/${id}`);
+  return question
+    ? page(() => renderQuestionPage(question, content, canonicalOrigin, topics), `q-${id}`)
+    : page(() => renderTopicPage(pathNodes!, content, canonicalOrigin, topics), `t-${id}`);
 }
 /** API 以外の GET / HEAD を処理する。一覧にないパスはすべて 404 にする */
 function handlePage(request: Request, url: URL): Response {
@@ -375,7 +384,10 @@ function handlePage(request: Request, url: URL): Response {
       );
     case '/llms.txt':
       return asset(
-        () => renderLlmsTxt(content.exam, content.syllabus, content.questions, canonicalOrigin),
+        () =>
+          renderLlmsTxt(content.exam, content.syllabus, content.questions, canonicalOrigin, {
+            guideLabel: guideLabel(guideModeOf(resources)),
+          }),
         'text/plain',
         'llms',
         STATIC_META_CACHE,

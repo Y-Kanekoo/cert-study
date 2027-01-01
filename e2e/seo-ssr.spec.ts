@@ -3,27 +3,17 @@ import {
   answerCurrent,
   contentFor,
   expect,
+  fitsWidth,
   openExam,
   progressFor,
   resetExam,
   screenshot,
   test,
+  watchCsp,
 } from './fixtures';
 import { baseURL, exams } from './targets';
 import { FORBIDDEN_LEGAL_WORDS, FORBIDDEN_LINK_SUBSTRINGS } from '../src/shared/seo';
 
-async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
-  await page.addInitScript(() => {
-    const violations: string[] = [];
-    Object.assign(window, { cspViolations: violations });
-    document.addEventListener('securitypolicyviolation', (event) =>
-      violations.push(`${event.violatedDirective}: ${event.blockedURI}`),
-    );
-  });
-  return () => page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations);
-}
-const fitsWidth = (page: Page): Promise<boolean> =>
-  page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth);
 /** 表示中のリンクと、実際に重なる背景色とのコントラスト比の最小値 */
 const minLinkContrast = (page: Page, selector: string): Promise<number> =>
   page.locator(selector).evaluateAll((elements) => {

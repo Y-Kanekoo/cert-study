@@ -7,12 +7,14 @@ import {
   contentFor,
   currentQuestion,
   expect,
+  fitsWidth,
   openExam,
   progressFor,
   resetExam,
   screenshot,
   startPractice,
   test,
+  watchCsp,
 } from './fixtures';
 import { baseURL, exams, testToken } from './targets';
 
@@ -128,7 +130,7 @@ for (const exam of exams) {
         await expect(page.getByRole('status')).toContainText('バックアップを復元できません');
         expect(await stored(page, exam, 'progress')).toEqual(before);
       }
-      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth)).toBe(true);
+      expect(await fitsWidth(page)).toBe(true);
       await page.emulateMedia({ colorScheme: 'dark' });
       await screenshot(page, exam, 'settings-restore-dark', testInfo.project.name);
     });
@@ -198,6 +200,56 @@ for (const exam of exams) {
       expect(await stored(page, exam, 'progress')).toBeNull();
       expect(await progressFor(request, exam)).toEqual(before);
       await resetExam(request, exam);
+    });
+  });
+}
+
+for (const exam of exams) {
+  test.describe(`${exam} 試験ガイド`, () => {
+    test('アプリから開き、制度・進め方・参考情報を広告なしで表示する @smoke', async ({
+      page,
+      request,
+    }, testInfo) => {
+      const { exam: config } = await contentFor(request, exam);
+      const cspViolations = await watchCsp(page);
+      await openExam(page, exam);
+      await page.getByRole('link', { name: '設定' }).click();
+      await expect(page.locator('a[href="/guide"]')).toHaveText('試験ガイド');
+      await page.getByRole('link', { name: 'ホーム' }).click();
+      await page.getByRole('link', { name: '試験ガイド', exact: true }).click();
+      expect(new URL(page.url()).pathname).toBe('/guide');
+      await expect(page.getByRole('heading', { level: 1 })).toContainText('試験ガイド');
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        'href',
+        `${config.publicUrl}/guide`,
+      );
+      const data = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!) as {
+        '@graph': { '@type': string }[];
+      };
+      expect(data['@graph'].map((entry) => entry['@type'])).toEqual(['BreadcrumbList', 'Article']);
+      await expect(page.locator('.pr-disclosure, .pr-badge, [rel~="sponsored"]')).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: '参考情報' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '参考教材' })).toHaveCount(0);
+      await expect(page.locator('main')).not.toContainText('未定');
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        expect(await fitsWidth(page)).toBe(true);
+        await screenshot(page, exam, `guide-${colorScheme}`, testInfo.project.name);
+      }
+      expect(await cspViolations()).toEqual([]);
+      await page.getByRole('link', { name: '模擬試験を始める' }).click();
+      await expect(page.getByRole('heading', { name: '模擬試験' })).toBeVisible();
+    });
+
+    test('/guide/ は 308、ETag の一致は 304 を返す @smoke', async ({ request }) => {
+      const moved = await request.get(`${baseURL(exam)}/guide/`, { maxRedirects: 0 });
+      expect([moved.status(), moved.headers().location]).toEqual([308, '/guide']);
+      const first = await request.get(`${baseURL(exam)}/guide`);
+      expect([first.status(), first.headers()['cache-control']]).toEqual([200, 'public, no-cache']);
+      const second = await request.get(`${baseURL(exam)}/guide`, {
+        headers: { 'If-None-Match': first.headers().etag },
+      });
+      expect([second.status(), await second.text()]).toEqual([304, '']);
     });
   });
 }

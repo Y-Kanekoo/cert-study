@@ -30,6 +30,7 @@ const csp =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const revalidated = [
   '/',
+  '/guide',
   '/app.js',
   '/app.css',
   '/manifest.webmanifest',
@@ -107,7 +108,7 @@ describe.each(exams)('%s の公開ページ', (exam) => {
   });
   it('起動前の HTML に E2E の起動判定と衝突する要素を含めない', async () => {
     const html = await (await call(exam, '/')).text();
-    const initial = html.slice(html.indexOf('<div id="app">'), html.indexOf('<script type="module"'));
+    const initial = html.slice(html.indexOf('<div id="app"'), html.indexOf('<script type="module"'));
     expect(initial).toContain('class="shell boot-fallback"');
     expect(initial).toContain(`${app(exam).questions.filter((q) => q.status === 'verified').length}問`);
     expect(initial).not.toMatch(/<h1|<nav|role="status"|class="(?:card|source)"/);
@@ -164,6 +165,7 @@ describe.each(exams)('%s の公開ページ', (exam) => {
     const verified = questions.filter((question) => question.status === 'verified');
     const urls = [
       `${config.publicUrl}/`,
+      `${config.publicUrl}/guide`,
       ...[...topicMap(syllabus).keys()].map((id) => `${config.publicUrl}/topics/${id}`),
       ...verified.map((question) => `${config.publicUrl}/q/${question.id}`),
     ];

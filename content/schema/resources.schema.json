@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Y-Kanekoo/cert-study/content/schema/resources.schema.json",
+  "title": "Guide resources file",
+  "description": "公開ページ /guide の内容。リンクの承認状態と行き先の規則は scripts/resources.ts で検証する",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["exam", "updatedAt", "title", "seoDescription", "overview", "roadmap", "resources"],
+  "properties": {
+    "exam": {
+      "enum": ["fe", "ap", "jstqb"]
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "seoDescription": {
+      "type": "string",
+      "minLength": 60,
+      "pattern": "\\S",
+      "maxLength": 140
+    },
+    "overview": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    },
+    "transitionNotice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["heading", "verifiedAt", "summary", "points", "references"],
+      "properties": {
+        "heading": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "verifiedAt": {
+          "type": "string",
+          "format": "date"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "url"],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      }
+    },
+    "roadmap": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phase", "goal", "recommendedAction"],
+        "properties": {
+          "phase": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "recommendedAction": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "linkPath": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "category", "title", "provider", "description", "isCommercial", "approvalStatus"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "category": {
+            "enum": ["book", "course", "digital_material", "official_reference"]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "isCommercial": {
+            "type": "boolean",
+            "description": "true = 成果報酬リンク・有料教材、false = 公的・無料の資料"
+          },
+          "approvalStatus": {
+            "enum": ["pending_human_approval", "approved"]
+          },
+          "officialUrl": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "maxLength": 512
+          },
+          "affiliateUrl": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "maxLength": 512
+          },
+          "approvedAt": {
+            "type": "string",
+            "format": "date"
+          },
+          "approvedBy": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  }
+}
