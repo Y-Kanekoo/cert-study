@@ -46,14 +46,22 @@ export type MockConfig = {
   types?: Question['type'][];
   distribution?: { prefix: string; weight?: number; count?: number }[];
 };
+export type ExamSibling = { exam: ExamId; name: string; url: string };
 export type ExamConfig = {
   exam: ExamId;
   name: string;
   shortName: string;
   appTitle: string;
   themeColor: string;
+  /** canonical・sitemap・OGP・JSON-LD・HTTPS 転送の基準にする公開 Origin（末尾スラッシュなし） */
+  publicUrl: string;
   mockExams: MockConfig[];
   notes: string[];
+  ogTitle?: string;
+  seoDescription?: string;
+  disclaimer?: string;
+  copyrightNotice?: string;
+  siblings?: ExamSibling[];
 };
 export type Attempt = {
   id?: number;

@@ -2,6 +2,8 @@ import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { join } from 'node:path';
 import { leafIds, topicMap, validateQuestionLinks } from '../src/shared/content';
+import { validateExamConfigs } from '../src/shared/seo';
+import type { ExamConfig, ExamId } from '../src/shared/types';
 import { exams, loadExam, readJson } from './content';
 import { detectDuplicates } from './duplicates';
 import { detectAnswerClues } from './quality';
@@ -12,8 +14,10 @@ async function main(): Promise<void> {
   addFormats(ajv);
   const validate = ajv.compile(schema);
   let errors = 0;
+  const configs: Partial<Record<ExamId, ExamConfig>> = {};
   for (const exam of exams) {
     const { config, syllabus, questions } = await loadExam(exam);
+    configs[exam] = config;
     if (!validate(questions)) {
       for (const error of validate.errors ?? [])
         console.error(`${exam}: ${error.instancePath} ${error.message}`);
@@ -51,6 +55,10 @@ async function main(): Promise<void> {
     );
     for (const leaf of leafIds(syllabus))
       if (!verified.some((q) => q.topic === leaf)) console.warn(`${exam}: 検証済み問題なし ${leaf}`);
+  }
+  for (const message of validateExamConfigs(configs)) {
+    console.error(message);
+    errors++;
   }
   if (errors) {
     console.error(`${errors}件のエラー`);
