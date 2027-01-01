@@ -1,4 +1,3 @@
-import type { Page } from '@playwright/test';
 import {
   answerCurrent,
   contentFor,
@@ -27,6 +26,7 @@ for (const exam of exams) {
       const xml = await sitemap.text();
       const { questions } = await contentFor(request, exam);
       expect(xml).toContain(`<loc>${publicUrl}/</loc>`);
+      expect(xml).toContain(`<loc>${publicUrl}/guide</loc>`);
       for (const question of questions) {
         expect(xml).toContain(`<loc>${publicUrl}/q/${question.id}</loc>`);
         expect(xml).toContain(`<loc>${publicUrl}/topics/${question.topic}</loc>`);
@@ -35,6 +35,7 @@ for (const exam of exams) {
       const llms = await request.get(`${baseURL(exam)}/llms.txt`);
       expect(llms.headers()['content-type']).toBe('text/plain; charset=utf-8');
       expect(await llms.text()).toContain(`](${publicUrl}/)`);
+      expect(await llms.text()).toContain(`[試験ガイド](${publicUrl}/guide)`);
       expect((await request.get(`${baseURL(exam)}/icon.svg`)).status()).toBe(200);
       expect((await request.get(`${baseURL(exam)}/favicon.ico`)).status()).toBe(204);
     });
