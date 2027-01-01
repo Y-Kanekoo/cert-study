@@ -99,6 +99,40 @@ export async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
 export const fitsWidth = (page: Page): Promise<boolean> =>
   page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth);
 
+/** 文字と、実際に重なる背景色とのコントラスト比の最小値 */
+const minContrast = (page: Page, selector: string): Promise<number> =>
+  page.locator(selector).evaluateAll((elements) => {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const pixel = (color: string): number[] => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    };
+    const luminance = ([r, g, b]: number[]): number => {
+      const [x, y, z] = [r, g, b].map((value) => {
+        const ratio = value / 255;
+        return ratio <= 0.04045 ? ratio / 12.92 : ((ratio + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+    };
+    return Math.min(
+      ...elements.map((element) => {
+        let parent: Element | null = element;
+        while (parent && pixel(getComputedStyle(parent).backgroundColor)[3] < 255)
+          parent = parent.parentElement;
+        const colors = [getComputedStyle(element).color, getComputedStyle(parent!).backgroundColor];
+        const [dark, light] = colors.map((color) => luminance(pixel(color))).sort((a, b) => a - b);
+        return (light + 0.05) / (dark + 0.05);
+      }),
+    );
+  });
+/** 該当する要素がすべて WCAG AA の 4.5:1 を満たすことを確かめる。対象が 0 件なら失敗する */
+export async function expectContrast(page: Page, selector: string, label: string): Promise<void> {
+  await expect(page.locator(selector).first(), `${label} ${selector} の有無`).toBeVisible();
+  expect(await minContrast(page, selector), `${label} ${selector}`).toBeGreaterThanOrEqual(4.5);
+}
+
 export async function currentQuestion(page: Page, content: Content): Promise<Question> {
   const text = (await page.locator('.question').textContent())?.trim();
   const question = content.questions.find((item) => item.question.trim() === text);

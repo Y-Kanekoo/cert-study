@@ -7,6 +7,7 @@ import {
   contentFor,
   currentQuestion,
   expect,
+  expectContrast,
   fitsWidth,
   openExam,
   progressFor,
@@ -69,6 +70,7 @@ for (const exam of exams) {
         await expect(button).toHaveText('ブックマーク');
         expect(await background()).not.toBe('rgba(0, 0, 0, 0)');
         await expect(button).toHaveCSS('color', 'rgb(255, 255, 255)');
+        await expectContrast(page, '.bookmark-btn[aria-pressed="true"]', colorScheme);
         if (colorScheme === 'dark') await button.click();
       }
       await screenshot(page, exam, 'practice-bookmark', testInfo.project.name);

@@ -7,7 +7,10 @@
     sans-serif;
   color-scheme: light dark;
   --brand: #1e6fd9;
+  /* color-mix に対応しないブラウザ向けの値。対応するブラウザでは下の @supports で上書きする */
+  --brand-fill: var(--brand);
   --link: var(--brand);
+  --danger-fill: #b0323d;
   --bg: #f4f6fb;
   --surface: #fff;
   --text: #172235;
@@ -15,6 +18,13 @@
   --line: #d7dfeb;
   --good: #19734a;
   --bad: #b0323d;
+}
+/* ブランド色のままでは白文字や淡い背景と 4.5:1 に届かない試験があるため、黒を混ぜる */
+@supports (color: color-mix(in srgb, red, black)) {
+  :root {
+    --brand-fill: color-mix(in srgb, var(--brand) 85%, #000);
+    --link: color-mix(in srgb, var(--brand) 82%, #000);
+  }
 }
 * {
   box-sizing: border-box;
@@ -73,7 +83,7 @@ a {
   color: var(--text);
 }
 .nav a[aria-current='page'] {
-  background: var(--brand);
+  background: var(--brand-fill);
   color: #fff;
 }
 .banner {
@@ -131,7 +141,7 @@ h3 {
   margin: 16px 0;
 }
 .btn {
-  background: var(--brand);
+  background: var(--brand-fill);
   color: #fff;
   border: 0;
   border-radius: 10px;
@@ -150,7 +160,7 @@ a.btn {
   border: 1px solid var(--link);
 }
 .btn.danger {
-  background: var(--bad);
+  background: var(--danger-fill);
 }
 .btn-sm {
   padding: 8px 12px;
@@ -161,7 +171,7 @@ a.btn {
 }
 /* 詳細度が同じ .btn.secondary を上書きするため、必ずその後に置く */
 .bookmark-btn[aria-pressed='true'] {
-  background: var(--brand);
+  background: var(--brand-fill);
   color: #fff;
 }
 .form {
@@ -305,7 +315,7 @@ progress {
   border: 2px solid var(--brand);
 }
 .palette button.answered {
-  background: var(--brand);
+  background: var(--brand-fill);
   color: #fff;
 }
 .palette button.flagged:after {
@@ -558,8 +568,7 @@ svg {
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    /* 濃い背景では各試験のブランド色の文字が読めないため、白を混ぜて 4.5:1 以上にする */
-    --link: color-mix(in srgb, var(--brand) 45%, #fff);
+    --link: #93c5fd;
     --bg: #111827;
     --surface: #1d293b;
     --text: #eef3fa;
@@ -567,6 +576,12 @@ svg {
     --line: #40516b;
     --good: #7de2ad;
     --bad: #ff929a;
+  }
+  /* 濃い背景では各試験のブランド色の文字が読めないため、白を混ぜて 4.5:1 以上にする */
+  @supports (color: color-mix(in srgb, red, white)) {
+    :root {
+      --link: color-mix(in srgb, var(--brand) 45%, #fff);
+    }
   }
   .banner-warn {
     background: #493c1b;
