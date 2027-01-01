@@ -4,6 +4,15 @@
   "shortName": "FE",
   "appTitle": "基本情報 学習＆定着チェック",
   "themeColor": "#1e6fd9",
+  "publicUrl": "https://fe-study.ykanekoo.workers.dev",
+  "ogTitle": "基本情報技術者試験（FE）無料オリジナル演習アプリ",
+  "seoDescription": "基本情報技術者試験（FE）の科目A・科目B（擬似言語・セキュリティ）を無料で演習できるオリジナル問題アプリ。シラバス Ver.9.2 の公開構成を参考に、SM-2間隔反復復習・模擬試験・定着チェックで合格力を養成。",
+  "disclaimer": "本アプリは基本情報技術者試験シラバス（Ver.9.2）および試験要綱（Ver.5.6）の公開構成を参考に独自作成したオリジナル学習教材であり、独立行政法人情報処理推進機構（IPA）とは無関係の独立したプロジェクトです。過去問題およびシラバス本文の転載は行っていません。",
+  "copyrightNotice": "基本情報技術者試験シラバスおよび試験要綱の著作権は独立行政法人情報処理推進機構（IPA）に帰属します。",
+  "siblings": [
+    { "exam": "ap", "name": "応用情報技術者試験（AP）", "url": "https://ap-study.ykanekoo.workers.dev/" },
+    { "exam": "jstqb", "name": "JSTQB FL v4.0 資格対策", "url": "https://jstqb-study.ykanekoo.workers.dev/" }
+  ],
   "mockExams": [
     { "id": "fe-A", "name": "科目A 模擬（60問・90分）", "section": "A", "questionCount": 60, "minutes": 90, "passRatio": 0.6,
       "distribution": [ { "prefix": "fe-L1", "weight": 0.18 }, { "prefix": "fe-L2", "weight": 0.14 }, { "prefix": "fe-L3", "weight": 0.24 }, { "prefix": "fe-L4", "weight": 0.1 }, { "prefix": "fe-L5", "weight": 0.05 }, { "prefix": "fe-L6", "weight": 0.07 }, { "prefix": "fe-L7", "weight": 0.07 }, { "prefix": "fe-L8", "weight": 0.07 }, { "prefix": "fe-L9", "weight": 0.08 } ] },

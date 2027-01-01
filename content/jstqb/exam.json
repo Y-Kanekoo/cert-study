@@ -4,6 +4,15 @@
   "shortName": "JSTQB FL",
   "appTitle": "JSTQB FL 学習＆定着チェック",
   "themeColor": "#0f8a5f",
+  "publicUrl": "https://jstqb-study.ykanekoo.workers.dev",
+  "ogTitle": "JSTQB Foundation Level（v4.0）無料オリジナル演習アプリ",
+  "seoDescription": "JSTQB Foundation Level シラバス（Version 2023V4.0.J02）の全64学習目的の公開構成を参考に独自作成した無料オリジナル演習アプリ。K1〜K3・複数選択・SM-2間隔反復復習・40問60分の模擬試験を搭載。",
+  "disclaimer": "本アプリは JSTQB Foundation Level シラバス（Version 2023V4.0.J02）の公開構成を参考に独自作成したオリジナル学習教材であり、ISTQB®・JSTQB®・ASTER とは無関係の独立したプロジェクトです。試験問題およびシラバス本文の転載は行っていません。",
+  "copyrightNotice": "ISTQB® および JSTQB® は各権利者の登録商標です。Foundation Level シラバス原著の著作権は ISTQB® に、日本語翻訳版の著作権は JSTQB® に帰属します。",
+  "siblings": [
+    { "exam": "fe", "name": "基本情報技術者試験（FE）", "url": "https://fe-study.ykanekoo.workers.dev/" },
+    { "exam": "ap", "name": "応用情報技術者試験（AP）", "url": "https://ap-study.ykanekoo.workers.dev/" }
+  ],
   "mockExams": [
     { "id": "jstqb-full", "name": "本番形式 模擬（40問・60分）", "section": "A", "questionCount": 40, "minutes": 60, "passRatio": 0.65,
       "distribution": [ { "prefix": "jstqb-C1", "count": 8 }, { "prefix": "jstqb-C2", "count": 6 }, { "prefix": "jstqb-C3", "count": 4 }, { "prefix": "jstqb-C4", "count": 11 }, { "prefix": "jstqb-C5", "count": 9 }, { "prefix": "jstqb-C6", "count": 2 } ] },

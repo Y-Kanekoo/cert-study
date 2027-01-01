@@ -1,5 +1,14 @@
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { isCorrectChoice } from '../shared/grading';
+import {
+  matchesIfNoneMatch,
+  renderIconSvg,
+  renderLlmsTxt,
+  renderNotFoundHtml,
+  renderRobotsTxt,
+  renderSitemapXml,
+  siteOrigin,
+} from '../shared/seo';
 import type {
   Attempt,
   ExamConfig,
@@ -18,28 +27,73 @@ declare const __APP_CSS__: string;
 declare const __MANIFEST__: string;
 declare const __SOURCES__: string;
 declare const __CONTENT__: { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
+declare const __BUILD_HASH__: string | undefined;
 
 type Env = { DB: D1Database; TOKEN_SHA256: string; EXAM?: string };
 const D1_MAX_BOUND_PARAMS = 100;
 const content = __CONTENT__;
+const contentJson = JSON.stringify(content);
 const questions = new Map(content.questions.map((q) => [q.id, q]));
+// 単体テストなどビルドを経ない実行では未定義になる。
+const BUILD_HASH = typeof __BUILD_HASH__ === 'string' && __BUILD_HASH__ ? __BUILD_HASH__ : 'dev';
+const canonicalOrigin = siteOrigin(content.exam);
+const canonicalHost = new URL(canonicalOrigin).hostname;
+// 版なし URL は毎回再検証させ、問題・画面・採点の版ずれを防ぐ。
+const REVALIDATE_CACHE = 'public, no-cache';
+const STATIC_META_CACHE = 'public, max-age=3600';
+const VARY_AUTH = { Vary: 'Authorization' };
+const NOINDEX = { 'X-Robots-Tag': 'noindex' };
 const securityHeaders = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy':
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
-function response(body: string, status = 200, type = 'application/json; charset=utf-8'): Response {
+function baseHeaders(url: URL): Record<string, string> {
+  return url.protocol === 'https:' && url.hostname === canonicalHost
+    ? { ...securityHeaders, 'Strict-Transport-Security': 'max-age=31536000' }
+    : { ...securityHeaders };
+}
+/** 存在を確認済みの公開リソースを返す。304 と HEAD では本文を生成しない */
+export function publicCached(
+  request: Request,
+  url: URL,
+  body: string | (() => string),
+  type: string,
+  etagKey: string,
+  cacheControl = REVALIDATE_CACHE,
+  extra: Record<string, string> = {},
+): Response {
+  const etag = `"${BUILD_HASH}-${etagKey}"`;
+  const headers = {
+    ...baseHeaders(url),
+    'Content-Type': type,
+    'Cache-Control': cacheControl,
+    ETag: etag,
+    ...extra,
+  };
+  if (matchesIfNoneMatch(request.headers.get('If-None-Match'), etag))
+    return new Response(null, { status: 304, headers });
+  if (request.method === 'HEAD') return new Response(null, { headers });
+  return new Response(typeof body === 'function' ? body() : body, { headers });
+}
+function noStore(
+  url: URL,
+  body: string | null,
+  status = 200,
+  type = 'application/json; charset=utf-8',
+  extra: Record<string, string> = {},
+): Response {
   return new Response(body, {
     status,
-    headers: { ...securityHeaders, 'Content-Type': type, 'Cache-Control': 'no-store' },
+    headers: { ...baseHeaders(url), 'Content-Type': type, 'Cache-Control': 'no-store', ...extra },
   });
 }
-function json(value: unknown, status = 200): Response {
-  return response(JSON.stringify(value), status);
+function json(url: URL, value: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return noStore(url, JSON.stringify(value), status, undefined, extra);
 }
-function fail(message: string, status = 400): Response {
-  return json({ error: message }, status);
+function fail(url: URL, message: string, status = 400, extra: Record<string, string> = {}): Response {
+  return json(url, { error: message }, status, extra);
 }
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -57,17 +111,17 @@ async function parseBody(request: Request): Promise<unknown> {
     return null;
   }
 }
-async function authorized(request: Request, env: Env): Promise<Response | null> {
-  if (!env.TOKEN_SHA256?.trim()) return fail('認証が設定されていません', 503);
-  if (!/^[0-9a-f]{64}$/i.test(env.TOKEN_SHA256)) return fail('認証が設定されていません', 503);
+async function authorized(request: Request, url: URL, env: Env): Promise<Response | null> {
+  if (!env.TOKEN_SHA256?.trim()) return fail(url, '認証が設定されていません', 503, VARY_AUTH);
+  if (!/^[0-9a-f]{64}$/i.test(env.TOKEN_SHA256)) return fail(url, '認証が設定されていません', 503, VARY_AUTH);
   const match = /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '');
-  if (!match) return fail('認証が必要です', 401);
+  if (!match) return fail(url, '認証が必要です', 401, VARY_AUTH);
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[1]));
   const actual = [...new Uint8Array(bytes)];
   const expected = env.TOKEN_SHA256.match(/../g)?.map((part) => parseInt(part, 16)) ?? [];
   let diff = 0;
   for (let i = 0; i < 32; i++) diff |= actual[i] ^ expected[i];
-  return diff === 0 ? null : fail('トークンが正しくありません', 401);
+  return diff === 0 ? null : fail(url, 'トークンが正しくありません', 401, VARY_AUTH);
 }
 function validateAttempt(value: unknown): value is Attempt {
   if (!isObject(value) || typeof value.questionId !== 'string' || !questions.has(value.questionId))
@@ -308,51 +362,124 @@ async function progress(db: D1Database): Promise<Progress> {
     })),
   };
 }
+/** API 以外の GET / HEAD を処理する。一覧にないパスはすべて 404 にする */
+function handlePage(request: Request, url: URL): Response {
+  const asset = (
+    body: string | (() => string),
+    type: string,
+    etagKey: string,
+    cacheControl?: string,
+    extra?: Record<string, string>,
+  ): Response => publicCached(request, url, body, `${type}; charset=utf-8`, etagKey, cacheControl, extra);
+  switch (url.pathname) {
+    case '/':
+      return asset(__HTML__, 'text/html', 'html');
+    case '/index.html':
+      return new Response(null, {
+        status: 301,
+        headers: { ...baseHeaders(url), Location: '/', 'Cache-Control': STATIC_META_CACHE },
+      });
+    case '/app.js':
+      return asset(__APP_JS__, 'text/javascript', 'app-js');
+    case '/app.css':
+      return asset(__APP_CSS__, 'text/css', 'app-css');
+    case '/manifest.webmanifest':
+      return asset(__MANIFEST__, 'application/manifest+json', 'manifest');
+    case '/sources.md':
+      return asset(__SOURCES__, 'text/markdown', 'sources', REVALIDATE_CACHE, NOINDEX);
+    case '/icon.svg':
+      return asset(() => renderIconSvg(content.exam), 'image/svg+xml', 'icon', STATIC_META_CACHE);
+    case '/favicon.ico':
+      return new Response(null, {
+        status: 204,
+        headers: { ...baseHeaders(url), 'Cache-Control': 'public, max-age=86400' },
+      });
+    case '/robots.txt':
+      return asset(() => renderRobotsTxt(canonicalOrigin), 'text/plain', 'robots', STATIC_META_CACHE);
+    case '/sitemap.xml':
+      return asset(
+        () => renderSitemapXml(canonicalOrigin, ['/']),
+        'application/xml',
+        'sitemap',
+        STATIC_META_CACHE,
+      );
+    case '/llms.txt':
+      return asset(
+        () => renderLlmsTxt(content.exam, content.syllabus, questions.size, canonicalOrigin),
+        'text/plain',
+        'llms',
+        STATIC_META_CACHE,
+      );
+    default:
+      return noStore(
+        url,
+        request.method === 'HEAD' ? null : renderNotFoundHtml(content.exam),
+        404,
+        'text/html; charset=utf-8',
+      );
+  }
+}
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (!path.startsWith('/api/')) {
-    if (request.method !== 'GET' && request.method !== 'HEAD')
-      return fail('メソッドが許可されていません', 405);
-    const assets: Record<string, [string, string]> = {
-      '/app.js': [__APP_JS__, 'text/javascript; charset=utf-8'],
-      '/app.css': [__APP_CSS__, 'text/css; charset=utf-8'],
-      '/manifest.webmanifest': [__MANIFEST__, 'application/manifest+json; charset=utf-8'],
-      '/sources.md': [__SOURCES__, 'text/markdown; charset=utf-8'],
-    };
-    const [body, type] = assets[path] ?? [__HTML__, 'text/html; charset=utf-8'];
-    return response(request.method === 'HEAD' ? '' : body, 200, type);
-  }
-  if (request.method === 'GET' && path === '/api/health')
-    return json({ ok: true, exam: __EXAM__, questionCount: questions.size, version: '0.1.0' });
-  if (request.method === 'GET' && path === '/api/content') return json(content);
-  const authError = await authorized(request, env);
+  // 本番ホストの平文 HTTP だけを転送する。ローカルやプレビューのホストは対象にしない。
+  if (url.protocol === 'http:' && url.hostname === canonicalHost)
+    return new Response(null, {
+      status: 301,
+      headers: {
+        ...securityHeaders,
+        Location: `${canonicalOrigin}${path}${url.search}`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  const readable = request.method === 'GET' || request.method === 'HEAD';
+  if (!path.startsWith('/api/'))
+    return readable
+      ? handlePage(request, url)
+      : fail(url, 'メソッドが許可されていません', 405, { Allow: 'GET, HEAD' });
+  if (readable && path === '/api/health')
+    return request.method === 'HEAD'
+      ? noStore(url, null)
+      : json(url, { ok: true, exam: __EXAM__, questionCount: questions.size, version: '0.1.0' });
+  if (readable && path === '/api/content')
+    return publicCached(
+      request,
+      url,
+      contentJson,
+      'application/json; charset=utf-8',
+      'content',
+      REVALIDATE_CACHE,
+      NOINDEX,
+    );
+  const authError = await authorized(request, url, env);
   if (authError) return authError;
+  const reply = (value: unknown): Response => json(url, value, 200, VARY_AUTH);
+  const reject = (message: string, status = 400): Response => fail(url, message, status, VARY_AUTH);
   try {
-    if (request.method === 'GET' && path === '/api/auth/check') return json({ ok: true });
-    if (request.method === 'GET' && path === '/api/progress') return json(await progress(env.DB));
+    if (request.method === 'GET' && path === '/api/auth/check') return reply({ ok: true });
+    if (request.method === 'GET' && path === '/api/progress') return reply(await progress(env.DB));
     if (request.method === 'DELETE' && path === '/api/progress') {
-      if (request.headers.get('X-Confirm') !== 'reset') return fail('リセット確認ヘッダが必要です');
+      if (request.headers.get('X-Confirm') !== 'reset') return reject('リセット確認ヘッダが必要です');
       await writeBatches(
         env.DB,
         ['attempts', 'srs_state', 'sessions', 'retention_checks'].map((table) =>
           env.DB.prepare(`DELETE FROM ${table} WHERE exam=?`).bind(__EXAM__),
         ),
       );
-      return json({ ok: true });
+      return reply({ ok: true });
     }
     if (request.method === 'POST' && path === '/api/attempts') {
       const body = await parseBody(request);
       const items = Array.isArray(body) ? body : [body];
       if (!items.length || items.length > 500 || !items.every(validateAttempt))
-        return fail('解答データが不正です');
-      return json({ states: await recordAttempts(env.DB, items as Attempt[]) });
+        return reject('解答データが不正です');
+      return reply({ states: await recordAttempts(env.DB, items as Attempt[]) });
     }
     if (request.method === 'POST' && path === '/api/sessions') {
       const body = await parseBody(request);
-      if (!validateSession(body)) return fail('セッションデータが不正です');
+      if (!validateSession(body)) return reject('セッションデータが不正です');
       await writeBatches(env.DB, [sessionStatement(env.DB, body)]);
-      return json({ ok: true });
+      return reply({ ok: true });
     }
     if (request.method === 'POST' && path === '/api/import') {
       const body = await parseBody(request);
@@ -365,14 +492,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         !body.attempts.every(validateAttempt) ||
         !body.sessions.every(validateSession)
       )
-        return fail('取り込みデータが不正です');
+        return reject('取り込みデータが不正です');
       const attempts = body.attempts as Attempt[];
       await recordAttempts(env.DB, attempts, body.sessions as Session[]);
-      return json({ ok: true, attempts: attempts.length, sessions: body.sessions.length });
+      return reply({ ok: true, attempts: attempts.length, sessions: body.sessions.length });
     }
-    return fail('見つかりません', 404);
+    return reject('見つかりません', 404);
   } catch {
-    return fail('サーバー処理に失敗しました', 500);
+    return reject('サーバー処理に失敗しました', 500);
   }
 }
 export default { fetch: handleRequest } satisfies ExportedHandler<Env>;

@@ -4,6 +4,15 @@
   "shortName": "AP",
   "appTitle": "応用情報 学習＆定着チェック",
   "themeColor": "#7a3fd1",
+  "publicUrl": "https://ap-study.ykanekoo.workers.dev",
+  "ogTitle": "応用情報技術者試験（AP）無料オリジナル演習アプリ",
+  "seoDescription": "応用情報技術者試験（AP）の科目A（午前）・科目B（午後事例・記述セルフ採点）を無料で演習できるオリジナル問題アプリ。シラバス Ver.7.2 の公開構成を参考に、SM-2間隔反復復習・模擬試験・定着チェックを搭載。",
+  "disclaimer": "本アプリは応用情報技術者試験シラバス（Ver.7.2）および試験要綱（Ver.5.6）の公開構成を参考に独自作成したオリジナル学習教材であり、独立行政法人情報処理推進機構（IPA）とは無関係の独立したプロジェクトです。過去問題およびシラバス本文の転載は行っていません。",
+  "copyrightNotice": "応用情報技術者試験シラバスおよび試験要綱の著作権は独立行政法人情報処理推進機構（IPA）に帰属します。",
+  "siblings": [
+    { "exam": "fe", "name": "基本情報技術者試験（FE）", "url": "https://fe-study.ykanekoo.workers.dev/" },
+    { "exam": "jstqb", "name": "JSTQB FL v4.0 資格対策", "url": "https://jstqb-study.ykanekoo.workers.dev/" }
+  ],
   "mockExams": [
     { "id": "ap-A", "name": "科目A（午前）模擬（80問・150分）", "section": "A", "questionCount": 80, "minutes": 150, "passRatio": 0.6,
       "distribution": [ { "prefix": "ap-L1", "weight": 0.12 }, { "prefix": "ap-L2", "weight": 0.16 }, { "prefix": "ap-L3", "weight": 0.25 }, { "prefix": "ap-L4", "weight": 0.09 }, { "prefix": "ap-L5", "weight": 0.05 }, { "prefix": "ap-L6", "weight": 0.1 }, { "prefix": "ap-L7", "weight": 0.07 }, { "prefix": "ap-L8", "weight": 0.08 }, { "prefix": "ap-L9", "weight": 0.08 } ] },

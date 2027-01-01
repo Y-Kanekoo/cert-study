@@ -76,11 +76,18 @@ a {
   color: #fff;
 }
 .banner {
-  background: #fff4d6;
-  border: 1px solid #d7a94d;
   padding: 12px;
   border-radius: 12px;
   margin-bottom: 16px;
+}
+.banner-info {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.banner-warn {
+  background: #fff4d6;
+  border: 1px solid #d7a94d;
 }
 .grid {
   display: grid;
@@ -88,6 +95,9 @@ a {
 }
 .cards {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cards .card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 .card,
 .panel {
@@ -126,6 +136,12 @@ h3 {
   border-radius: 10px;
   padding: 11px 16px;
   min-height: 44px;
+}
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 .btn.secondary {
   background: transparent;
@@ -311,10 +327,67 @@ svg {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
 }
-@media (min-width: 700px) {
+.notes-panel {
+  margin-top: 16px;
+}
+.notes-list {
+  margin: 0;
+  padding-left: 1.2em;
+  line-height: 1.6;
+}
+.site-footer {
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.site-footer p {
+  margin: 0 0 8px;
+}
+.siblings,
+.siblings ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+.siblings ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.siblings a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.boot-fallback,
+.not-found {
+  padding-top: 24px;
+  line-height: 1.6;
+}
+.boot-title {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+@media (min-width: 600px) {
   .cards {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .cards .card:last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+@media (min-width: 860px) {
+  .cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (min-width: 700px) {
   .two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -335,7 +408,7 @@ svg {
     --good: #7de2ad;
     --bad: #ff929a;
   }
-  .banner {
+  .banner-warn {
     background: #493c1b;
     border-color: #a78635;
   }

@@ -10,6 +10,10 @@ declare module 'node:path' {
 declare module 'node:fs' {
   export function readFileSync(path: string, encoding: 'utf8'): string;
 }
+declare module 'node:crypto' {
+  type Hash = { update(data: string | Uint8Array): Hash; digest(encoding: 'hex'): string };
+  export function createHash(algorithm: 'sha256'): Hash;
+}
 declare module 'node:sqlite' {
   export class DatabaseSync {
     constructor(path: string);

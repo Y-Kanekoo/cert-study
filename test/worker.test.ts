@@ -159,4 +159,67 @@ describe('Worker API と D1', () => {
     const progress = (await (await call('/api/progress')).json()) as { attempts: Attempt[] };
     expect(progress.attempts[0].questionId).toBe(questions[1].id);
   });
+  it('非公開の API とエラーをキャッシュさせない', async () => {
+    const attempt: Attempt = {
+      questionId: questions[0].id,
+      mode: 'practice',
+      correct: true,
+      choice: 0,
+      elapsedMs: 1000,
+      createdAt: '2026-10-04T00:00:00.000Z',
+    };
+    const session: Session = {
+      kind: 'practice',
+      startedAt: '2026-10-04T00:00:00.000Z',
+      finishedAt: '2026-10-04T00:01:00.000Z',
+      total: 1,
+      correct: 1,
+      scoreRatio: 1,
+      detail: {},
+    };
+    const ifAny = { 'If-None-Match': '*' };
+    const authenticated: [number, () => Promise<Response>][] = [
+      [200, () => call('/api/auth/check', 'GET', undefined, true, ifAny)],
+      [200, () => call('/api/progress', 'GET', undefined, true, ifAny)],
+      [200, () => call('/api/attempts', 'POST', attempt)],
+      [200, () => call('/api/sessions', 'POST', session)],
+      [200, () => call('/api/import', 'POST', { attempts: [], sessions: [] })],
+      [200, () => call('/api/progress', 'DELETE', undefined, true, { 'X-Confirm': 'reset' })],
+      [400, () => call('/api/progress', 'DELETE')],
+      [400, () => call('/api/attempts', 'POST', {})],
+      [400, () => call('/api/sessions', 'POST', {})],
+      [400, () => call('/api/import', 'POST', {})],
+      [404, () => call('/api/unknown', 'GET', undefined, true, ifAny)],
+      [401, () => call('/api/unknown', 'GET', undefined, false, ifAny)],
+      [401, () => call('/api/progress', 'GET', undefined, false)],
+      [401, () => call('/api/progress', 'GET', undefined, true, undefined, '0'.repeat(64))],
+      [503, () => call('/api/progress', 'GET', undefined, true, undefined, '')],
+      [503, () => call('/api/progress', 'GET', undefined, true, undefined, '不正なハッシュ')],
+      [500, () => handle(request('/api/progress'), { DB: {} as D1Database, TOKEN_SHA256: hash })],
+    ];
+    for (const [status, send] of authenticated) {
+      const response = await send();
+      expect(response.status).toBe(status);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(response.headers.get('ETag')).toBeNull();
+      expect(response.headers.get('Vary')).toBe('Authorization');
+    }
+    for (const method of ['GET', 'HEAD']) {
+      const health = await call('/api/health', method, undefined, false, ifAny);
+      expect(health.status).toBe(200);
+      expect(health.headers.get('Cache-Control')).toBe('no-store');
+      expect(health.headers.get('ETag')).toBeNull();
+      expect((await health.text()).length > 0).toBe(method === 'GET');
+    }
+  });
+  it('公開コンテンツは認証の有無によらず同じ ETag で再検証できる', async () => {
+    const anonymous = await call('/api/content', 'GET', undefined, false);
+    const signedIn = await call('/api/content');
+    const etag = anonymous.headers.get('ETag') ?? '';
+    expect(etag).not.toBe('');
+    expect(signedIn.headers.get('ETag')).toBe(etag);
+    expect(anonymous.headers.get('Vary')).toBeNull();
+    const cached = await call('/api/content', 'GET', undefined, false, { 'If-None-Match': etag });
+    expect([cached.status, await cached.text()]).toEqual([304, '']);
+  });
 });

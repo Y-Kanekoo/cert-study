@@ -4,13 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="__THEME__" />
-    <meta name="description" content="__TITLE__" />
+    <meta name="description" content="__DESCRIPTION__" />
+    <link rel="canonical" href="__CANONICAL__" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/app.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta property="og:site_name" content="__TITLE__" />
+    <meta property="og:title" content="__OG_TITLE__" />
+    <meta property="og:description" content="__DESCRIPTION__" />
+    <meta property="og:url" content="__CANONICAL__" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="__OG_TITLE__" />
+    <meta name="twitter:description" content="__DESCRIPTION__" />
     <title>__TITLE__</title>
+    <script type="application/ld+json">
+      __JSON_LD__
+    </script>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">__INITIAL_HTML__</div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
