@@ -6,7 +6,7 @@ import { validateExamConfigs } from '../src/shared/seo';
 import type { ExamConfig, ExamId } from '../src/shared/types';
 import { exams, loadExam, readJson } from './content';
 import { detectDuplicates } from './duplicates';
-import { detectAnswerClues } from './quality';
+import { detectAnswerClues, detectDuplicateChoiceNotes } from './quality';
 import { validateResources } from './resources';
 
 async function main(): Promise<void> {
@@ -41,6 +41,9 @@ async function main(): Promise<void> {
     const qualityWarnings = detectAnswerClues(questions);
     for (const message of qualityWarnings) console.warn(message);
     console.log(`${exam}: 正答の手掛かりの警告 ${qualityWarnings.length}件`);
+    const noteWarnings = detectDuplicateChoiceNotes(questions);
+    for (const message of noteWarnings) console.warn(message);
+    console.log(`${exam}: 正誤理由の重複の警告 ${noteWarnings.length}件`);
     const verified = questions.filter((q) => q.status === 'verified');
     const map = topicMap(syllabus);
     // 形が崩れたまま個別の規則を調べると例外になるため、スキーマを通ったときだけ続ける。

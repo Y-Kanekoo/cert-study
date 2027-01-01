@@ -6,9 +6,31 @@ declare module 'node:fs/promises' {
 }
 declare module 'node:path' {
   export function join(...parts: string[]): string;
+  export function resolve(...parts: string[]): string;
 }
 declare module 'node:fs' {
   export function readFileSync(path: string, encoding: 'utf8'): string;
+  export function writeFileSync(path: string, data: string): void;
+  export function mkdtempSync(prefix: string): string;
+  export function symlinkSync(target: string, path: string): void;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+}
+declare module 'node:os' {
+  export function tmpdir(): string;
+}
+declare module 'node:child_process' {
+  export function spawnSync(
+    command: string,
+    args: string[],
+    options: { cwd: string; encoding: 'utf8'; env: Record<string, string | undefined> },
+  ): { status: number | null; stdout: string; stderr: string };
+}
+declare module 'node:util' {
+  export function parseArgs<Name extends string>(config: {
+    args: string[];
+    allowPositionals: boolean;
+    options: Record<Name, { type: 'string' }>;
+  }): { values: Partial<Record<Name, string>>; positionals: string[] };
 }
 declare module 'node:crypto' {
   type Hash = { update(data: string | Uint8Array): Hash; digest(encoding: 'hex'): string };

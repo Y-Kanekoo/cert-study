@@ -54,3 +54,13 @@ export function detectAnswerClues(questions: Question[]): string[] {
   }
   return warnings;
 }
+
+/** 選択肢ごとの理由が同じ文言だと、どこが誤りか説明できていない可能性があるため警告する。 */
+export function detectDuplicateChoiceNotes(questions: Question[]): string[] {
+  return questions.flatMap((question) => {
+    const notes = (question.choiceNotes ?? []).map((note) => note.normalize('NFKC').replace(/\s/gu, ''));
+    return new Set(notes).size < notes.length
+      ? [`${question.exam}: ${question.id}: 選択肢ごとの正誤理由（choiceNotes）が重複しています`]
+      : [];
+  });
+}
