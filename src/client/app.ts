@@ -22,6 +22,7 @@ import {
   type Session,
   type Syllabus,
 } from '../shared/types';
+import { activeBookmarks, parseRawBookmarks, toggleBookmark } from './bookmarks';
 import {
   CONTINUE_LIMIT,
   availableReviewQueue,
@@ -63,6 +64,7 @@ const root = document.getElementById('app');
 if (!root) throw new Error('画面の初期化に失敗しました');
 let content: Content;
 let topicIndex: ReturnType<typeof topicMap> = new Map();
+let questionIds: ReadonlySet<string> = new Set();
 let progress: Progress = emptyProgress();
 let mode: 'local' | 'server' = 'local';
 let banner = '';
@@ -78,6 +80,7 @@ const page = (): string => location.hash.slice(1).split('?')[0] || 'home';
 const baseKey = (): string => `cert-study:${content.exam.exam}`;
 const tokenKey = (): string => `${baseKey()}:token`;
 const localKey = (): string => `${baseKey()}:progress`;
+const bookmarksKey = (): string => `${baseKey()}:bookmarks`;
 const gapKey = (): string => `${baseKey()}:gap`;
 const gap = (): number => {
   const value = Number(localStorage.getItem(gapKey()));
@@ -98,6 +101,35 @@ function localProgress(): Progress {
   } catch {
     return emptyProgress();
   }
+}
+// 他のタブでの変更を取りこぼさないよう、メモリに写しを持たず毎回読み直す。
+const storedBookmarks = (): string[] => parseRawBookmarks(localStorage.getItem(bookmarksKey()));
+const bookmarks = (): ReadonlySet<string> => activeBookmarks(storedBookmarks(), questionIds);
+function bookmarkButton(questionId: string, pressed: boolean, id = ''): string {
+  return `<button type="button" class="btn secondary btn-sm bookmark-btn"${id ? ` id="${id}"` : ''} data-bookmark="${esc(questionId)}" aria-pressed="${pressed}">ブックマーク</button>`;
+}
+/** 記述の途中の内容とフォーカスを保つため、画面は描き直さずボタンの状態だけを合わせる */
+function syncBookmarkButtons(): void {
+  const active = bookmarks();
+  document
+    .querySelectorAll<HTMLButtonElement>('[data-bookmark]')
+    .forEach((button) =>
+      button.setAttribute('aria-pressed', String(active.has(button.dataset.bookmark ?? ''))),
+    );
+}
+function bindBookmarks(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-bookmark]').forEach((button) =>
+    button.addEventListener('click', () => {
+      const next = toggleBookmark(storedBookmarks(), button.dataset.bookmark ?? '', questionIds);
+      try {
+        localStorage.setItem(bookmarksKey(), JSON.stringify(next));
+      } catch {
+        setBanner('この端末の保存容量の制限により、ブックマークを保存できませんでした。', 'warn');
+        refreshBanner();
+      }
+      syncBookmarkButtons();
+    }),
+  );
 }
 function token(): string {
   return localStorage.getItem(tokenKey()) ?? '';
@@ -127,6 +159,13 @@ async function api<T>(
 function setBanner(message: string, tone: typeof bannerTone): void {
   banner = message;
   bannerTone = tone;
+}
+function bannerHtml(): string {
+  return banner ? `<div class="banner banner-${bannerTone}" role="status">${esc(banner)}</div>` : '';
+}
+function refreshBanner(): void {
+  $('.banner')?.remove();
+  $('main')?.insertAdjacentHTML('beforebegin', bannerHtml());
 }
 async function connect(): Promise<void> {
   if (!token()) {
@@ -234,7 +273,7 @@ function nav(): string {
   return `<nav class="nav" aria-label="メイン">${items.map(([id, title]) => `<a href="#${id}" ${page() === id ? 'aria-current="page"' : ''}>${title}</a>`).join('')}</nav>`;
 }
 function shell(body: string): void {
-  root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${banner ? `<div class="banner banner-${bannerTone}" role="status">${esc(banner)}</div>` : ''}<main>${body}</main>${renderLegalFooter(content.exam)}</div>`;
+  root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${bannerHtml()}<main>${body}</main>${renderLegalFooter(content.exam)}</div>`;
 }
 function home(): void {
   const stats = homeStats(progress, new Date(), content.questions);
@@ -293,7 +332,7 @@ function practice(): void {
     { value: 'last-90-days', label: '90日以内' },
   ];
   shell(
-    `<h2>練習</h2><form class="form panel" id="practice-form"><label>トピック<select name="topic">${options}</select></label><label>難易度<select name="difficulty"><option value="">すべて</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label class="inline"><input type="checkbox" name="unanswered">未回答のみ</label><label class="inline"><input type="checkbox" name="wrong">間違えた問題のみ</label><label>誤答の期間<select name="wrongPeriod" disabled>${periods.map((period) => `<option value="${period.value}" ${period.value === 'latest-wrong' ? 'selected' : ''}>${period.label}</option>`).join('')}</select></label><label class="inline"><input type="checkbox" name="unresolved" disabled>未克服のみ</label><label>問題数<input type="number" name="count" min="1" max="100" value="10"></label><button class="btn" type="submit">開始</button></form>`,
+    `<h2>練習</h2><form class="form panel" id="practice-form"><label>トピック<select name="topic">${options}</select></label><label>難易度<select name="difficulty"><option value="">すべて</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label class="inline"><input type="checkbox" name="unanswered">未回答のみ</label><label class="inline"><input type="checkbox" name="wrong">間違えた問題のみ</label><label>誤答の期間<select name="wrongPeriod" disabled>${periods.map((period) => `<option value="${period.value}" ${period.value === 'latest-wrong' ? 'selected' : ''}>${period.label}</option>`).join('')}</select></label><label class="inline"><input type="checkbox" name="unresolved" disabled>未克服のみ</label><label class="inline"><input type="checkbox" name="bookmarked">ブックマークのみ（${bookmarks().size}問）</label><label>問題数<input type="number" name="count" min="1" max="100" value="10"></label><button class="btn" type="submit">開始</button></form>`,
   );
   const wrongCheckbox = $<HTMLInputElement>('[name="wrong"]');
   wrongCheckbox?.addEventListener('change', () => {
@@ -317,6 +356,8 @@ function practice(): void {
         wrongOnly: data.has('wrong'),
         wrongPeriod: periods.find((period) => period.value === data.get('wrongPeriod'))?.value,
         unresolvedOnly: data.has('unresolved'),
+        bookmarkedOnly: data.has('bookmarked'),
+        bookmarkedIds: bookmarks(),
       },
       now(),
     );
@@ -477,8 +518,9 @@ function renderRun(): void {
       ? `<div class="palette" aria-label="問題一覧">${run.questions.map((item, i) => `<button data-index="${i}" class="${i === run!.current ? 'active' : ''} ${run!.answers[item.id] ? 'answered' : ''} ${run!.flags.has(item.id) ? 'flagged' : ''}" aria-label="${i + 1}問目">${i + 1}</button>`).join('')}</div>`
       : '';
   shell(
-    `<div class="panel"><div class="inline"><span>${run.current + 1} / ${run.questions.length}</span>${run.mode === 'mock' ? `<span class="timer" id="timer" role="timer" aria-label="残り時間">残り時間 ${formatTime(remainingMs(run.startedAt, run.minutes ?? 0, Date.now()))}</span>` : ''}</div><p class="muted">${esc(formatTopicLabel(q.topic, topicIndex))}・難易度 ${q.difficulty}${q.k ? `・K${q.k}` : ''}</p><p class="question">${esc(q.question)}</p>${q.code ? `<pre class="code">${esc(q.code)}</pre>` : ''}${choiceHtml}${q.type !== 'self' && !feedback ? `<label class="inline"><input type="checkbox" id="uncertain" ${run.uncertain.has(q.id) ? 'checked' : ''}>自信なし</label>` : ''}${feedback ? `<div class="feedback"><strong>${esc(run.feedback)}</strong>${correctChoice}<p>${esc(q.explanation)}</p>${notes}${selfFeedback}</div>` : ''}<div class="actions">${run.mode === 'mock' ? `<button class="btn secondary" id="flag">${run.flags.has(q.id) ? '見直し解除' : '見直しに追加'}</button>` : ''}${immediate ? `<button class="btn" id="next" ${!answer || (q.type === 'multi' && !feedback) || (q.type === 'self' && answer.selfScore === undefined) ? 'disabled' : ''}>${run.current + 1 === run.questions.length ? '結果を見る' : '次の問題'}</button>` : `<button class="btn secondary" id="prev" ${run.current === 0 ? 'disabled' : ''}>前へ</button><button class="btn secondary" id="next" ${run.current + 1 === run.questions.length ? 'disabled' : ''}>次へ</button><button class="btn" id="submit">提出する</button>`}</div>${palette}</div>`,
+    `<div class="panel"><div class="inline"><span>${run.current + 1} / ${run.questions.length}</span>${run.mode === 'mock' ? `<span class="timer" id="timer" role="timer" aria-label="残り時間">残り時間 ${formatTime(remainingMs(run.startedAt, run.minutes ?? 0, Date.now()))}</span>` : ''}${bookmarkButton(q.id, bookmarks().has(q.id), 'bookmark')}</div><p class="muted">${esc(formatTopicLabel(q.topic, topicIndex))}・難易度 ${q.difficulty}${q.k ? `・K${q.k}` : ''}</p><p class="question">${esc(q.question)}</p>${q.code ? `<pre class="code">${esc(q.code)}</pre>` : ''}${choiceHtml}${q.type !== 'self' && !feedback ? `<label class="inline"><input type="checkbox" id="uncertain" ${run.uncertain.has(q.id) ? 'checked' : ''}>自信なし</label>` : ''}${feedback ? `<div class="feedback"><strong>${esc(run.feedback)}</strong>${correctChoice}<p>${esc(q.explanation)}</p>${notes}${selfFeedback}</div>` : ''}<div class="actions">${run.mode === 'mock' ? `<button class="btn secondary" id="flag">${run.flags.has(q.id) ? '見直し解除' : '見直しに追加'}</button>` : ''}${immediate ? `<button class="btn" id="next" ${!answer || (q.type === 'multi' && !feedback) || (q.type === 'self' && answer.selfScore === undefined) ? 'disabled' : ''}>${run.current + 1 === run.questions.length ? '結果を見る' : '次の問題'}</button>` : `<button class="btn secondary" id="prev" ${run.current === 0 ? 'disabled' : ''}>前へ</button><button class="btn secondary" id="next" ${run.current + 1 === run.questions.length ? 'disabled' : ''}>次へ</button><button class="btn" id="submit">提出する</button>`}</div>${palette}</div>`,
   );
+  bindBookmarks();
   $('#uncertain')?.addEventListener('change', (event) => {
     if ((event.target as HTMLInputElement).checked) run!.uncertain.add(q.id);
     else run!.uncertain.delete(q.id);
@@ -705,6 +747,7 @@ function renderResult(): void {
   const followUp = current.deepLinkTopic
     ? `${continueCount ? `<button class="btn" id="continue-topic">同じ分野を続けて${continueCount}問解く</button>` : '<p class="muted">この分野のほかの問題はありません。</p>'}<button class="btn secondary" id="go-home">トップへ</button>`
     : '';
+  const marked = bookmarks();
   const majors = content.syllabus.tree
     .map((node) => {
       const items = current.questions.filter((q) => topicIndex.get(q.topic)?.[0]?.id === node.id);
@@ -722,12 +765,13 @@ function renderResult(): void {
       .map((q) => {
         const a = current.answers[q.id];
         const hit = isCorrect(q, a);
-        return `<li><strong>${esc(q.question)}</strong><p class="${hit ? 'good' : 'bad'}">${hit ? '正解' : '不正解'}${q.type !== 'self' ? `・正解: ${correctChoices(q, current.orders[q.id] ?? [])}` : ''}</p>${q.type === 'self' ? selfReview(q, a) : ''}<p>${esc(q.explanation)}</p>${q.type !== 'self' && q.choiceNotes ? `<ul>${(current.orders[q.id] ?? []).map((original, i) => `<li>${choiceLabel(i)}. ${esc(q.choices?.[original])}: ${esc(q.choiceNotes?.[original])}</li>`).join('')}</ul>` : ''}</li>`;
+        return `<li><strong>${esc(q.question)}</strong> ${bookmarkButton(q.id, marked.has(q.id))}<p class="${hit ? 'good' : 'bad'}">${hit ? '正解' : '不正解'}${q.type !== 'self' ? `・正解: ${correctChoices(q, current.orders[q.id] ?? [])}` : ''}</p>${q.type === 'self' ? selfReview(q, a) : ''}<p>${esc(q.explanation)}</p>${q.type !== 'self' && q.choiceNotes ? `<ul>${(current.orders[q.id] ?? []).map((original, i) => `<li>${choiceLabel(i)}. ${esc(q.choices?.[original])}: ${esc(q.choiceNotes?.[original])}</li>`).join('')}</ul>` : ''}</li>`;
       })
       .join(
         '',
       )}</ol><div class="actions">${followUp}<button class="btn${followUp ? ' secondary' : ''}" id="end-run">戻る</button></div></div>`,
   );
+  bindBookmarks();
   $('#continue-topic')?.addEventListener('click', () =>
     startRun('practice', shuffle(rest).slice(0, continueCount)),
   );
@@ -812,7 +856,7 @@ function settings(): void {
     URL.revokeObjectURL(link.href);
   });
   $('#reset')?.addEventListener('click', () => {
-    if (!confirm('すべての学習履歴を削除します。よろしいですか？')) return;
+    if (!confirm('すべての学習履歴とブックマークを削除します。よろしいですか？')) return;
     void (async () => {
       if (mode === 'server') {
         try {
@@ -823,6 +867,7 @@ function settings(): void {
         }
       }
       localStorage.removeItem(localKey());
+      localStorage.removeItem(bookmarksKey());
       progress = emptyProgress();
       render();
     })();
@@ -884,9 +929,12 @@ async function init(): Promise<void> {
     if (pendingToken !== null) history.replaceState(null, '', `${location.pathname}${location.search}`);
     content = await api<Content>('/api/content');
     topicIndex = topicMap(content.syllabus);
+    questionIds = new Set(content.questions.map((question) => question.id));
     if (pendingToken !== null) localStorage.setItem(tokenKey(), pendingToken);
     await connect();
     if (!openDeepLink()) render();
+    // 別のタブでの付け外しを、この画面のボタンにも反映する。
+    window.addEventListener('storage', syncBookmarkButtons);
     window.addEventListener('hashchange', render);
   } catch {
     root!.textContent = 'コンテンツを読み込めませんでした。再読み込みしてください。';

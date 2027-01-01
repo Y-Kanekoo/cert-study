@@ -152,6 +152,18 @@ a.btn {
 .btn.danger {
   background: var(--bad);
 }
+.btn-sm {
+  padding: 8px 12px;
+  font-size: 0.9rem;
+}
+.inline > .bookmark-btn {
+  margin-left: auto;
+}
+/* 詳細度が同じ .btn.secondary を上書きするため、必ずその後に置く */
+.bookmark-btn[aria-pressed='true'] {
+  background: var(--brand);
+  color: #fff;
+}
 .form {
   display: grid;
   gap: 14px;
