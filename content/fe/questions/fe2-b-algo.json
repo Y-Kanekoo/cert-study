@@ -971,10 +971,10 @@
     "question": "文字列の末尾にある連続文字を数える処理で、最後の群が記録されない。どの変更で修正できるか。文字位置は1から始まる。",
     "code": "○整数型: longestRun()\n  文字列型: s ← \"AABCCC\"\n  文字列型: current ← s[1]\n  整数型: i, run ← 1, best ← 0\n  for (i を 2 から 文字数(s) まで 1 ずつ増やす)\n    if s[i] = current then\n      run ← run + 1\n    else\n      if run > best then best ← run endif\n      current ← s[i]\n      run ← 1\n    endif\n  endfor\n  return best",
     "choices": [
-      "run ← 0 で初期化する",
+      "run ← 1 の初期化を run ← 0 に変え、先頭の群を0から数え始める",
       "return best の直前に if run > best then best ← run endif を追加する",
       "if s[i] = current then を if s[i] ≠ current then に変える",
-      "for の開始位置を3に変える"
+      "for の開始位置を2から3に変え、2文字目の比較を省く"
     ],
     "answer": 1,
     "choiceNotes": [
