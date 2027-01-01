@@ -1,5 +1,7 @@
 import type { Question } from './types';
 
+export const choiceLabel = (index: number): string => ['ア', 'イ', 'ウ', 'エ', 'オ'][index] ?? '';
+
 export function choiceMask(indices: number[]): number {
   return indices.reduce((mask, index) => mask | (1 << index), 0);
 }

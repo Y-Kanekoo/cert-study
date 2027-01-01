@@ -53,7 +53,7 @@ export function renderIndexHtml(
     DESCRIPTION: escapeHtml(config.seoDescription ?? config.appTitle),
     CANONICAL: escapeHtml(`${origin}/`),
     JSON_LD: safeJsonLd(buildHomeJsonLd(config, origin)),
-    INITIAL_HTML: renderHomeBootFallback(config, syllabus, questionCount),
+    INITIAL_HTML: renderHomeBootFallback(config, syllabus, questionCount, true),
   };
   // 1 回の走査と関数置換により、値に含まれる「$&」や別の目印が再展開されるのを防ぐ。
   return template.replace(/__([A-Z_]+)__/g, (placeholder: string, key: string) => {
