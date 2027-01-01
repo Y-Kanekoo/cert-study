@@ -8,13 +8,29 @@ import {
   selectRetention,
   weakTopics,
 } from '../src/shared/study';
-import { leafIds, validateQuestionLinks } from '../src/shared/content';
+import { loadExam } from '../scripts/content';
+import { inSubtree, leafIds, topicMap, validateQuestionLinks } from '../src/shared/content';
 import type { Attempt, Question, SrsState, Syllabus } from '../src/shared/types';
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8')) as T;
 const fe = read<Syllabus>('content/fe/syllabus.json');
 const questions = read<Question[]>('test/fixtures/fe.json');
 describe('共有ロジック', () => {
+  it('FE 科目B 模擬は常にアルゴリズム 16 問・情報セキュリティ 4 問で構成する', async () => {
+    const { config, syllabus, questions: bank } = await loadExam('fe');
+    const mock = config.mockExams.find((item) => item.id === 'fe-B')!;
+    const topics = topicMap(syllabus);
+    for (let seed = 1; seed <= 200; seed++) {
+      // 線形合同法。失敗した種を再現できるよう、Math.random は使わない。
+      let state = seed;
+      const random = (): number => (state = (state * 1103515245 + 12345) % 2147483648) / 2147483648;
+      const selected = composeMock(bank, mock, syllabus, random);
+      const count = (prefix: string): number =>
+        selected.filter((question) => inSubtree(question, prefix, topics)).length;
+      expect([new Set(selected).size, count('fe-L1'), count('fe-L3')], `種 ${seed}`).toEqual([20, 16, 4]);
+      expect(selected.every((question) => question.section === 'B')).toBe(true);
+    }
+  });
   it('SM-2を更新し、失敗を翌日の優先キューに入れる', () => {
     const at = '2026-10-01T00:00:00.000Z';
     const first = updateSrs(undefined, questions[0].id, 4, at);
