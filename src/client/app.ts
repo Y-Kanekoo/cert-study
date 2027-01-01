@@ -994,6 +994,11 @@ function render(): void {
       home();
   }
 }
+/** 履歴 API のない環境では、URL を書き換えずに続ける */
+function replaceUrl(next: string): void {
+  if (typeof history !== 'undefined' && typeof history.replaceState === 'function')
+    history.replaceState(null, '', next);
+}
 /**
  * 外部リンクで指定された問題を 1 問だけ始める。再読み込みで同じ問題が再び始まり
  * 履歴が重複しないよう、見つかったかどうかによらず URL から指定を先に消す。
@@ -1002,7 +1007,7 @@ function openDeepLink(): boolean {
   if (!['home', 'practice'].includes(page())) return false;
   const { question, hadParam } = resolveDeepLink(location.hash, location.search ?? '', content.questions);
   if (!hadParam) return false;
-  history.replaceState(null, '', question ? '/#practice' : '/');
+  replaceUrl(question ? '/#practice' : '/');
   if (!question) return false;
   // 投稿や公開ページで見た並びのまま解けるよう、選択肢は元の順序で出す。
   startRun('practice', [question], { deepLinkTopic: question.topic, preserveChoiceOrder: true });
@@ -1013,7 +1018,7 @@ async function init(): Promise<void> {
     const pendingToken = location.hash.startsWith('#token=')
       ? decodeURIComponent(location.hash.slice(7))
       : null;
-    if (pendingToken !== null) history.replaceState(null, '', `${location.pathname}${location.search}`);
+    if (pendingToken !== null) replaceUrl(`${location.pathname}${location.search}`);
     content = await api<Content>('/api/content');
     topicIndex = topicMap(content.syllabus);
     questionIds = new Set(content.questions.map((question) => question.id));

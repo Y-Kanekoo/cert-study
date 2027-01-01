@@ -30,6 +30,8 @@ class Tab {
   storage = new Map<string, string>();
   replaced: string[] = [];
   alert = vi.fn();
+  /** false にすると履歴 API のない環境になる */
+  hasHistory = true;
   server: Progress | null = null;
   private listeners = new Map<string, () => void>();
   private hashChange: (() => void) | undefined;
@@ -92,12 +94,13 @@ class Tab {
         return url().pathname;
       },
     });
-    vi.stubGlobal('history', {
+    const history = {
       replaceState: (_state: unknown, _title: string, next: string) => {
         this.replaced.push(next);
         this.url = new URL(next, this.url);
       },
-    });
+    };
+    vi.stubGlobal('history', this.hasHistory ? history : undefined);
     vi.stubGlobal('window', {
       addEventListener: (_type: string, listener: () => void) => (this.hashChange = listener),
     });
@@ -244,6 +247,21 @@ describe('外部リンクからの起動', () => {
     expect(tab.html).toContain(expected);
     expect(tab.replaced).toEqual([]);
     expect(tab.path).toBe(path);
+  });
+  it('履歴 API がなくても例外を出さず、指定の問題とトークンの保存を処理する', async () => {
+    const link = new Tab('fe', '/?q=fe-a-0001');
+    link.hasHistory = false;
+    await link.load();
+    showsQuestion(link, question('fe', 'fe-a-0001'));
+    const invalid = new Tab('fe', '/?q=fe-a-9999');
+    invalid.hasHistory = false;
+    showsHome(await invalid.load());
+    const token = new Tab('fe', '/#token=secret');
+    token.hasHistory = false;
+    token.server = emptyProgress();
+    await token.load();
+    expect(token.storage.get('cert-study:fe:token')).toBe('secret');
+    for (const tab of [link, invalid, token]) expect([tab.text, tab.replaced]).toEqual(['', []]);
   });
   it('トークン付きの URL でもサーバーに 1 回だけ記録する', async () => {
     const tab = new Tab('fe', `${utm('fe-a-0001')}#token=secret`);
