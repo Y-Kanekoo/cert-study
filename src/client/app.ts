@@ -10,7 +10,7 @@ import {
 import { filterPracticeQuestions, type WrongPeriod } from '../shared/filters';
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { isCorrectChoice, selectedIndices } from '../shared/grading';
-import { inSubtree, topicMap } from '../shared/content';
+import { formatTopicLabel, inSubtree, topicMap } from '../shared/content';
 import { serializeAttemptsCsv } from '../shared/csv';
 import { defaultDisclaimer, escapeHtml as esc, renderLegalFooter } from '../shared/seo';
 import {
@@ -22,7 +22,15 @@ import {
   type Session,
   type Syllabus,
 } from '../shared/types';
-import { availableReviewQueue, choiceLabel, homeStats, remainingMs } from './logic';
+import {
+  CONTINUE_LIMIT,
+  availableReviewQueue,
+  choiceLabel,
+  continuationPool,
+  homeStats,
+  remainingMs,
+  resolveDeepLink,
+} from './logic';
 
 type Content = { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 type RunMode = 'practice' | 'review' | 'retention' | 'mock';
@@ -45,11 +53,16 @@ type Run = {
   stage: 'answering' | 'grading' | 'result';
   gradingIndex: number;
   feedback?: string;
+  /** 外部リンクから始めた演習のトピック。結果画面に続きの導線を出す */
+  deepLinkTopic?: string;
 };
+type RunOptions = Partial<Run> & { preserveChoiceOrder?: boolean };
+const SELF_SCORE_LABELS = ['できなかった', '一部できた', 'できた'];
 
 const root = document.getElementById('app');
 if (!root) throw new Error('画面の初期化に失敗しました');
 let content: Content;
+let topicIndex: ReturnType<typeof topicMap> = new Map();
 let progress: Progress = emptyProgress();
 let mode: 'local' | 'server' = 'local';
 let banner = '';
@@ -370,15 +383,21 @@ function shuffle<T>(items: T[]): T[] {
   }
   return result;
 }
-function startRun(modeValue: RunMode, questions: Question[], options: Partial<Run> = {}): void {
+function startRun(
+  modeValue: RunMode,
+  questions: Question[],
+  { preserveChoiceOrder = false, ...options }: RunOptions = {},
+): void {
   if (!questions.length) {
     alert('出題できる問題がありません');
     return;
   }
   const orders: Record<string, number[]> = {};
   for (const q of questions)
-    if (q.type !== 'self')
-      orders[q.id] = shuffle(Array.from({ length: q.choices?.length ?? 0 }, (_, index) => index));
+    if (q.type !== 'self') {
+      const order = Array.from({ length: q.choices?.length ?? 0 }, (_, index) => index);
+      orders[q.id] = preserveChoiceOrder ? order : shuffle(order);
+    }
   run = {
     mode: modeValue,
     questions,
@@ -458,7 +477,7 @@ function renderRun(): void {
       ? `<div class="palette" aria-label="問題一覧">${run.questions.map((item, i) => `<button data-index="${i}" class="${i === run!.current ? 'active' : ''} ${run!.answers[item.id] ? 'answered' : ''} ${run!.flags.has(item.id) ? 'flagged' : ''}" aria-label="${i + 1}問目">${i + 1}</button>`).join('')}</div>`
       : '';
   shell(
-    `<div class="panel"><div class="inline"><span>${run.current + 1} / ${run.questions.length}</span>${run.mode === 'mock' ? `<span class="timer" id="timer" role="timer" aria-label="残り時間">残り時間 ${formatTime(remainingMs(run.startedAt, run.minutes ?? 0, Date.now()))}</span>` : ''}</div><p class="muted">${esc(q.topic)}・難易度 ${q.difficulty}</p><p class="question">${esc(q.question)}</p>${q.code ? `<pre class="code">${esc(q.code)}</pre>` : ''}${choiceHtml}${q.type !== 'self' && !feedback ? `<label class="inline"><input type="checkbox" id="uncertain" ${run.uncertain.has(q.id) ? 'checked' : ''}>自信なし</label>` : ''}${feedback ? `<div class="feedback"><strong>${esc(run.feedback)}</strong>${correctChoice}<p>${esc(q.explanation)}</p>${notes}${selfFeedback}</div>` : ''}<div class="actions">${run.mode === 'mock' ? `<button class="btn secondary" id="flag">${run.flags.has(q.id) ? '見直し解除' : '見直しに追加'}</button>` : ''}${immediate ? `<button class="btn" id="next" ${!answer || (q.type === 'multi' && !feedback) || (q.type === 'self' && answer.selfScore === undefined) ? 'disabled' : ''}>${run.current + 1 === run.questions.length ? '結果を見る' : '次の問題'}</button>` : `<button class="btn secondary" id="prev" ${run.current === 0 ? 'disabled' : ''}>前へ</button><button class="btn secondary" id="next" ${run.current + 1 === run.questions.length ? 'disabled' : ''}>次へ</button><button class="btn" id="submit">提出する</button>`}</div>${palette}</div>`,
+    `<div class="panel"><div class="inline"><span>${run.current + 1} / ${run.questions.length}</span>${run.mode === 'mock' ? `<span class="timer" id="timer" role="timer" aria-label="残り時間">残り時間 ${formatTime(remainingMs(run.startedAt, run.minutes ?? 0, Date.now()))}</span>` : ''}</div><p class="muted">${esc(formatTopicLabel(q.topic, topicIndex))}・難易度 ${q.difficulty}${q.k ? `・K${q.k}` : ''}</p><p class="question">${esc(q.question)}</p>${q.code ? `<pre class="code">${esc(q.code)}</pre>` : ''}${choiceHtml}${q.type !== 'self' && !feedback ? `<label class="inline"><input type="checkbox" id="uncertain" ${run.uncertain.has(q.id) ? 'checked' : ''}>自信なし</label>` : ''}${feedback ? `<div class="feedback"><strong>${esc(run.feedback)}</strong>${correctChoice}<p>${esc(q.explanation)}</p>${notes}${selfFeedback}</div>` : ''}<div class="actions">${run.mode === 'mock' ? `<button class="btn secondary" id="flag">${run.flags.has(q.id) ? '見直し解除' : '見直しに追加'}</button>` : ''}${immediate ? `<button class="btn" id="next" ${!answer || (q.type === 'multi' && !feedback) || (q.type === 'self' && answer.selfScore === undefined) ? 'disabled' : ''}>${run.current + 1 === run.questions.length ? '結果を見る' : '次の問題'}</button>` : `<button class="btn secondary" id="prev" ${run.current === 0 ? 'disabled' : ''}>前へ</button><button class="btn secondary" id="next" ${run.current + 1 === run.questions.length ? 'disabled' : ''}>次へ</button><button class="btn" id="submit">提出する</button>`}</div>${palette}</div>`,
   );
   $('#uncertain')?.addEventListener('change', (event) => {
     if ((event.target as HTMLInputElement).checked) run!.uncertain.add(q.id);
@@ -669,16 +688,26 @@ async function submitRunAfterGrading(current: Run): Promise<void> {
     renderRun();
   }
 }
+function selfReview(q: Question, answer: Answer | undefined): string {
+  const label = answer?.selfText ? SELF_SCORE_LABELS[answer.selfScore ?? 0] : '未回答';
+  return `<div class="self-review"><p><strong>自己評価:</strong> ${esc(label)}</p><p><strong>あなたの回答</strong></p><p class="self-text">${esc(answer?.selfText || '（未回答）')}</p><p><strong>模範解答</strong></p><p class="self-text">${esc(q.modelAnswer)}</p><p><strong>採点観点</strong></p><ul>${(q.rubric ?? []).map((point) => `<li>${esc(point)}</li>`).join('')}</ul></div>`;
+}
 function renderResult(): void {
   const current = run!;
   const correct = current.questions.filter((q) => {
     const a = current.answers[q.id];
     return isCorrect(q, a);
   }).length;
-  const map = topicMap(content.syllabus);
+  const rest = current.deepLinkTopic
+    ? continuationPool(current.deepLinkTopic, current.questions, content.questions)
+    : [];
+  const continueCount = Math.min(CONTINUE_LIMIT, rest.length);
+  const followUp = current.deepLinkTopic
+    ? `${continueCount ? `<button class="btn" id="continue-topic">同じ分野を続けて${continueCount}問解く</button>` : '<p class="muted">この分野のほかの問題はありません。</p>'}<button class="btn secondary" id="go-home">トップへ</button>`
+    : '';
   const majors = content.syllabus.tree
     .map((node) => {
-      const items = current.questions.filter((q) => map.get(q.topic)?.[0]?.id === node.id);
+      const items = current.questions.filter((q) => topicIndex.get(q.topic)?.[0]?.id === node.id);
       const hits = items.filter((q) => {
         const a = current.answers[q.id];
         return isCorrect(q, a);
@@ -693,10 +722,19 @@ function renderResult(): void {
       .map((q) => {
         const a = current.answers[q.id];
         const hit = isCorrect(q, a);
-        return `<li><strong>${esc(q.question)}</strong><p class="${hit ? 'good' : 'bad'}">${hit ? '正解' : '不正解'}${q.type !== 'self' ? `・正解: ${correctChoices(q, current.orders[q.id] ?? [])}` : ''}</p><p>${esc(q.explanation)}</p>${q.type !== 'self' && q.choiceNotes ? `<ul>${(current.orders[q.id] ?? []).map((original, i) => `<li>${choiceLabel(i)}. ${esc(q.choices?.[original])}: ${esc(q.choiceNotes?.[original])}</li>`).join('')}</ul>` : ''}</li>`;
+        return `<li><strong>${esc(q.question)}</strong><p class="${hit ? 'good' : 'bad'}">${hit ? '正解' : '不正解'}${q.type !== 'self' ? `・正解: ${correctChoices(q, current.orders[q.id] ?? [])}` : ''}</p>${q.type === 'self' ? selfReview(q, a) : ''}<p>${esc(q.explanation)}</p>${q.type !== 'self' && q.choiceNotes ? `<ul>${(current.orders[q.id] ?? []).map((original, i) => `<li>${choiceLabel(i)}. ${esc(q.choices?.[original])}: ${esc(q.choiceNotes?.[original])}</li>`).join('')}</ul>` : ''}</li>`;
       })
-      .join('')}</ol><button class="btn" id="end-run">戻る</button></div>`,
+      .join(
+        '',
+      )}</ol><div class="actions">${followUp}<button class="btn${followUp ? ' secondary' : ''}" id="end-run">戻る</button></div></div>`,
   );
+  $('#continue-topic')?.addEventListener('click', () =>
+    startRun('practice', shuffle(rest).slice(0, continueCount)),
+  );
+  $('#go-home')?.addEventListener('click', () => {
+    run = null;
+    navigate('home');
+  });
   $('#end-run')?.addEventListener('click', () => {
     const target = current.mode;
     run = null;
@@ -824,6 +862,20 @@ function render(): void {
       home();
   }
 }
+/**
+ * 外部リンクで指定された問題を 1 問だけ始める。再読み込みで同じ問題が再び始まり
+ * 履歴が重複しないよう、見つかったかどうかによらず URL から指定を先に消す。
+ */
+function openDeepLink(): boolean {
+  if (!['home', 'practice'].includes(page())) return false;
+  const { question, hadParam } = resolveDeepLink(location.hash, location.search ?? '', content.questions);
+  if (!hadParam) return false;
+  history.replaceState(null, '', question ? '/#practice' : '/');
+  if (!question) return false;
+  // 投稿や公開ページで見た並びのまま解けるよう、選択肢は元の順序で出す。
+  startRun('practice', [question], { deepLinkTopic: question.topic, preserveChoiceOrder: true });
+  return true;
+}
 async function init(): Promise<void> {
   try {
     const pendingToken = location.hash.startsWith('#token=')
@@ -831,9 +883,10 @@ async function init(): Promise<void> {
       : null;
     if (pendingToken !== null) history.replaceState(null, '', `${location.pathname}${location.search}`);
     content = await api<Content>('/api/content');
+    topicIndex = topicMap(content.syllabus);
     if (pendingToken !== null) localStorage.setItem(tokenKey(), pendingToken);
     await connect();
-    render();
+    if (!openDeepLink()) render();
     window.addEventListener('hashchange', render);
   } catch {
     root!.textContent = 'コンテンツを読み込めませんでした。再読み込みしてください。';
