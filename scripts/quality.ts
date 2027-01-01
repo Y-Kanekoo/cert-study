@@ -1,7 +1,7 @@
 import type { Question } from '../src/shared/types';
 
 const absolutePattern = /必ず|すべて|全て|絶対に/u;
-const allChoicesPattern = /(?:上記|選択肢).{0,8}(?:すべて|全て)|(?:すべて|全て).{0,6}正し/u;
+const allChoicesPattern = /(?:上記|選択肢|これら).{0,8}(?:すべて|全て)|(?:すべて|全て).{0,6}正し(?!さ)/u;
 
 function choiceLength(value: string): number {
   return Array.from(value.normalize('NFKC').replace(/\s/gu, '')).length;

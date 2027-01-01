@@ -110,17 +110,32 @@ describe('正答の手掛かりの警告', () => {
     expect(detectAnswerClues([question({ type: 'multi', answers: [0, 1], choices })])).toEqual([]);
   });
 
-  it.each(['上記のすべて', '選択肢の全て', 'すべて正しい'])(
-    '包括的な選択肢「%s」は正誤を問わず警告する',
-    (choice) => {
-      for (const answer of [0, 1]) {
-        const warnings = detectAnswerClues([
-          question({ answer, choices: [choice, '品質を調べる', '欠陥を探す', '情報を示す'] }),
-        ]);
-        expect(warnings.some((warning) => warning.includes('包括的'))).toBe(true);
-      }
-    },
-  );
+  it('「正しさ」を述べる選択肢は包括的とみなさない', () => {
+    const choices = ['すべての入力の正しさを証明する', '品質を調べる', '欠陥を探す', '情報を示す'];
+    expect(detectAnswerClues([question({ answer: 1, choices })])).toEqual([]);
+  });
+
+  it.each([
+    '上記のすべて',
+    '選択肢の全て',
+    'これらのすべて',
+    'すべて正しい',
+    '全て正しい',
+    'すべてが正しい',
+    'すべては正しい',
+    'すべて正しく',
+    'すべての記述が正しい',
+    'すべての選択肢が正しい',
+    '全ての説明が正しい',
+    'すべての説明は正しい',
+  ])('包括的な選択肢「%s」は正誤を問わず警告する', (choice) => {
+    for (const answer of [0, 1]) {
+      const warnings = detectAnswerClues([
+        question({ answer, choices: [choice, '品質を調べる', '欠陥を探す', '情報を示す'] }),
+      ]);
+      expect(warnings.some((warning) => warning.includes('包括的'))).toBe(true);
+    }
+  });
 
   it('問題文と解説だけにある断定語や包括表現は対象外とする', () => {
     expect(
