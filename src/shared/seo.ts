@@ -1,4 +1,5 @@
-import type { ExamConfig, ExamId, Syllabus } from './types';
+import { topicMap, topicQuestionCounts } from './content';
+import type { ExamConfig, ExamId, Question, Syllabus, SyllabusNode } from './types';
 
 export const NAV_LABELS = [
   'ホーム',
@@ -127,24 +128,43 @@ ${urls}</urlset>
 export function renderLlmsTxt(
   exam: ExamConfig,
   syllabus: Syllabus,
-  questionCount: number,
+  questions: readonly Question[],
   origin: string,
 ): string {
+  const counts = topicQuestionCounts(questions, topicMap(syllabus));
+  const topicLines = (nodes: SyllabusNode[], depth = 0): string =>
+    nodes
+      .map((node) => {
+        const count = counts.get(node.id);
+        if (!count) return '';
+        const line = `${'  '.repeat(depth)}- [${node.title}](${origin}/topics/${node.id}): ${count}問\n`;
+        return line + topicLines(node.children ?? [], depth + 1);
+      })
+      .join('');
+  const questionLines = questions
+    .map(
+      (question) =>
+        `- [${question.id}](${origin}/q/${question.id}): ${truncateText(question.question, 60)}\n`,
+    )
+    .join('');
   const siblings = (exam.siblings ?? []).map((sibling) => `- [${sibling.name}](${sibling.url})\n`).join('');
   return `# ${exam.appTitle}
 
 > ${exam.seoDescription ?? exam.name}
 
-検証済みのオリジナル問題 ${questionCount}問を収録しています。${defaultDisclaimer(exam)}
-
+検証済みのオリジナル問題 ${questions.length}問を収録しています。${defaultDisclaimer(exam)}
+${exam.copyrightNotice ? `\n${exam.copyrightNotice}\n` : ''}
 ## ページ
 
 - [トップ](${origin}/): 演習アプリ本体
 - [出典一覧](${origin}/sources.md): 参考にした公開文書と版
 
-## 収録分野
+${siblings ? `## 姉妹アプリ\n\n${siblings}\n` : ''}## 収録分野
 
-${syllabus.tree.map((node) => `- ${node.title}\n`).join('')}${siblings ? `\n## 姉妹アプリ\n\n${siblings}` : ''}`;
+${topicLines(syllabus.tree)}
+## 問題一覧
+
+${questionLines}`;
 }
 export function renderIconSvg(exam: ExamConfig): string {
   const label = exam.shortName.split(' ').at(-1) ?? exam.shortName;

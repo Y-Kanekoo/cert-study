@@ -27,6 +27,25 @@ export function topicMap(syllabus: Syllabus): Map<string, SyllabusNode[]> {
 export function inSubtree(question: Question, topicId: string, map: Map<string, SyllabusNode[]>): boolean {
   return !topicId || (map.get(question.topic)?.some((node) => node.id === topicId) ?? false);
 }
+/** 各ノードの配下（自身を含む）にある問題数。0 問のノードは含まれない */
+export function topicQuestionCounts(
+  questions: readonly Question[],
+  map: Map<string, SyllabusNode[]>,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const question of questions)
+    for (const node of map.get(question.topic) ?? []) counts.set(node.id, (counts.get(node.id) ?? 0) + 1);
+  return counts;
+}
+/** 「大分類 / 中分類 / 小分類」形式の表示名。未知の ID はそのまま返す */
+export function formatTopicLabel(topicId: string, map: Map<string, SyllabusNode[]>): string {
+  return (
+    map
+      .get(topicId)
+      ?.map((node) => node.title)
+      .join(' / ') ?? topicId
+  );
+}
 export function validateQuestionLinks(questions: Question[], syllabus: Syllabus): string[] {
   const errors: string[] = [];
   const ids = new Set<string>();

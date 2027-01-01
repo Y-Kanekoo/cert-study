@@ -1,6 +1,57 @@
-import { contentFor, expect, openExam, screenshot, test } from './fixtures';
+import type { Page } from '@playwright/test';
+import {
+  answerCurrent,
+  contentFor,
+  expect,
+  openExam,
+  progressFor,
+  resetExam,
+  screenshot,
+  test,
+} from './fixtures';
 import { baseURL, exams } from './targets';
 import { FORBIDDEN_LEGAL_WORDS, FORBIDDEN_LINK_SUBSTRINGS } from '../src/shared/seo';
+
+async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const violations: string[] = [];
+    Object.assign(window, { cspViolations: violations });
+    document.addEventListener('securitypolicyviolation', (event) =>
+      violations.push(`${event.violatedDirective}: ${event.blockedURI}`),
+    );
+  });
+  return () => page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations);
+}
+const fitsWidth = (page: Page): Promise<boolean> =>
+  page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth);
+/** 表示中のリンクと、実際に重なる背景色とのコントラスト比の最小値 */
+const minLinkContrast = (page: Page, selector: string): Promise<number> =>
+  page.locator(selector).evaluateAll((elements) => {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const pixel = (color: string): number[] => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    };
+    const luminance = ([r, g, b]: number[]): number => {
+      const [x, y, z] = [r, g, b].map((value) => {
+        const ratio = value / 255;
+        return ratio <= 0.04045 ? ratio / 12.92 : ((ratio + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+    };
+    return Math.min(
+      ...elements.map((element) => {
+        let parent: Element | null = element;
+        while (parent && pixel(getComputedStyle(parent).backgroundColor)[3] < 255)
+          parent = parent.parentElement;
+        const colors = [getComputedStyle(element).color, getComputedStyle(parent!).backgroundColor];
+        const [dark, light] = colors.map((color) => luminance(pixel(color))).sort((a, b) => a - b);
+        return (light + 0.05) / (dark + 0.05);
+      }),
+    );
+  });
 
 for (const exam of exams) {
   test.describe(`${exam} 公開ページと SEO`, () => {
@@ -11,7 +62,14 @@ for (const exam of exams) {
       expect(await robots.text()).toContain(`\nSitemap: ${publicUrl}/sitemap.xml\n`);
       const sitemap = await request.get(`${baseURL(exam)}/sitemap.xml`);
       expect(sitemap.headers()['content-type']).toBe('application/xml; charset=utf-8');
-      expect(await sitemap.text()).toContain(`<loc>${publicUrl}/</loc>`);
+      const xml = await sitemap.text();
+      const { questions } = await contentFor(request, exam);
+      expect(xml).toContain(`<loc>${publicUrl}/</loc>`);
+      for (const question of questions) {
+        expect(xml).toContain(`<loc>${publicUrl}/q/${question.id}</loc>`);
+        expect(xml).toContain(`<loc>${publicUrl}/topics/${question.topic}</loc>`);
+      }
+      expect(xml).not.toContain('/?q=');
       const llms = await request.get(`${baseURL(exam)}/llms.txt`);
       expect(llms.headers()['content-type']).toBe('text/plain; charset=utf-8');
       expect(await llms.text()).toContain(`](${publicUrl}/)`);
@@ -28,7 +86,12 @@ for (const exam of exams) {
           expect(response.headers()['cache-control']).toBe('no-store');
           expect(await response.text()).toContain('<meta name="robots" content="noindex" />');
         }
-      for (const path of ['/', '/app.js', '/app.css', '/api/content']) {
+      const { id, topic } = (await contentFor(request, exam)).questions[0];
+      for (const path of [`/q/${id}`, `/topics/${topic}`]) {
+        const moved = await request.get(`${baseURL(exam)}${path}/`, { maxRedirects: 0 });
+        expect([moved.status(), moved.headers().location]).toEqual([308, path]);
+      }
+      for (const path of ['/', '/app.js', '/app.css', '/api/content', `/q/${id}`, `/topics/${topic}`]) {
         const first = await request.get(`${baseURL(exam)}${path}`);
         expect(first.headers()['cache-control']).toBe('public, no-cache');
         const second = await request.get(`${baseURL(exam)}${path}`, {
@@ -47,13 +110,7 @@ for (const exam of exams) {
       request,
     }, testInfo) => {
       const { exam: config } = await contentFor(request, exam);
-      await page.addInitScript(() => {
-        const violations: string[] = [];
-        Object.assign(window, { cspViolations: violations });
-        document.addEventListener('securitypolicyviolation', (event) =>
-          violations.push(`${event.violatedDirective}: ${event.blockedURI}`),
-        );
-      });
+      const cspViolations = await watchCsp(page);
       await openExam(page, exam);
       await expect(page).toHaveTitle(config.appTitle);
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${config.publicUrl}/`);
@@ -76,11 +133,119 @@ for (const exam of exams) {
       for (const word of FORBIDDEN_LEGAL_WORDS) expect(text).not.toContain(word);
       for (const sibling of config.siblings!)
         await expect(footer.getByRole('link', { name: sibling.name })).toHaveAttribute('href', sibling.url);
-      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth)).toBe(true);
-      expect(
-        await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
-      ).toEqual([]);
+      expect(await fitsWidth(page)).toBe(true);
+      expect(await cspViolations()).toEqual([]);
       await screenshot(page, exam, 'seo-footer', testInfo.project.name);
+    });
+
+    test('問題ページで自己確認し、アプリで同じ問題を始める @smoke', async ({ page, request }, testInfo) => {
+      const content = await contentFor(request, exam);
+      const question = content.questions.find((item) => item.code) ?? content.questions[0];
+      const url = `${content.exam.publicUrl}/q/${question.id}`;
+      const cspViolations = await watchCsp(page);
+      await page.goto(`${baseURL(exam)}/q/${question.id}`);
+      await expect(page.getByRole('heading', { level: 1 })).toContainText(question.id);
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', url);
+      await expect(page.locator('.question')).toHaveText(question.question);
+      await expect(page.locator('.ssr-choices li')).toHaveText(
+        question.choices!.map((choice, index) => `${'アイウエオ'[index]}. ${choice}`),
+      );
+      await expect(page.locator('.ssr-correct')).toBeHidden();
+      await page.getByText('正解と解説を見る').click();
+      await expect(page.locator('.ssr-correct')).toBeVisible();
+      await expect(page.locator('.ssr-answer')).toContainText(question.explanation);
+      expect(await fitsWidth(page)).toBe(true);
+      await screenshot(page, exam, 'ssr-question', testInfo.project.name);
+      expect(await cspViolations()).toEqual([]);
+
+      await page.getByRole('link', { name: 'この問題をアプリで解く' }).click();
+      await expect(page.locator('.nav')).toBeVisible();
+      await expect(page.locator('.question')).toHaveText(question.question);
+      expect(new URL(page.url()).hash).toBe('#practice');
+    });
+
+    test('分野ページから下位の分野・問題・アプリの練習へ移る @smoke', async ({ page, request }, testInfo) => {
+      const content = await contentFor(request, exam);
+      const [major] = content.syllabus.tree;
+      const middle = major.children![0];
+      const cspViolations = await watchCsp(page);
+      await page.goto(`${baseURL(exam)}/topics/${major.id}`);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(major.title);
+      expect(await fitsWidth(page)).toBe(true);
+      await screenshot(page, exam, 'ssr-topic', testInfo.project.name);
+      await page.locator(`.ssr-list a[href="/topics/${middle.id}"]`).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(middle.title);
+      await expect(page.locator('.breadcrumb li')).toHaveText(['ホーム', major.title, middle.title]);
+      await page.locator('.ssr-list a[href^="/q/"]').first().click();
+      await expect(page.locator('.question')).toBeVisible();
+      await page.getByRole('link', { name: 'このトピックの問題一覧' }).click();
+      expect(await cspViolations()).toEqual([]);
+      const topic = new URL(page.url()).pathname.split('/')[2];
+      await page.getByRole('link', { name: 'この分野をアプリで練習する' }).click();
+      await expect(page.locator('[name="topic"]')).toHaveValue(topic);
+    });
+
+    test('投稿のリンクから 1 問だけ始め、再読み込みしても重複して記録しない @smoke', async ({
+      page,
+      request,
+    }, testInfo) => {
+      await resetExam(request, exam);
+      const content = await contentFor(request, exam);
+      const question = content.questions.find(
+        (item) =>
+          item.type === 'mcq' && content.questions.filter((other) => other.topic === item.topic).length > 1,
+      )!;
+      await openExam(page, exam, true);
+      await page.goto(
+        `${baseURL(exam)}/?utm_source=x&utm_medium=social&utm_campaign=daily_question&utm_content=${question.id}`,
+      );
+      await expect(page.locator('.question')).toHaveText(question.question);
+      await expect(page.locator('.choice')).toHaveText(
+        question.choices!.map((choice, index) => `${'アイウエ'[index]}. ${choice}`),
+      );
+      expect(page.url()).toBe(`${baseURL(exam)}/#practice`);
+      await answerCurrent(page, content, 'correct');
+      await expect.poll(async () => (await progressFor(request, exam)).attempts.length).toBe(1);
+      await page.reload();
+      await expect(page.locator('#practice-form')).toBeVisible();
+      await expect(page.locator('.question')).toHaveCount(0);
+      expect((await progressFor(request, exam)).attempts).toHaveLength(1);
+
+      await page.goto(`${baseURL(exam)}/?q=${question.id}`);
+      await answerCurrent(page, content, 'correct');
+      await page.locator('#next').click();
+      const rest = content.questions.filter((item) => item.topic === question.topic).length - 1;
+      const count = Math.min(5, rest);
+      await expect(page.locator('#continue-topic')).toHaveText(`同じ分野を続けて${count}問解く`);
+      await screenshot(page, exam, 'deeplink-result', testInfo.project.name);
+      await page.locator('#continue-topic').click();
+      await expect(page.locator('.panel > .inline span').first()).toHaveText(`1 / ${count}`);
+      await resetExam(request, exam);
+    });
+
+    test('無効な ID の投稿リンクはエラーを出さずトップを表示する', async ({ page }) => {
+      for (const query of ['q=nonexistent', 'utm_content=%3Cscript%3Ealert(1)%3C%2Fscript%3E', 'q=']) {
+        await page.goto(`${baseURL(exam)}/?${query}`);
+        await expect(page.getByRole('heading', { name: '学習ダッシュボード' })).toBeVisible();
+        expect(page.url()).toBe(`${baseURL(exam)}/`);
+      }
+    });
+
+    test('暗い配色でもリンクのコントラスト比が 4.5 以上になる', async ({ page, request }, testInfo) => {
+      const { id, topic } = (await contentFor(request, exam)).questions[0];
+      await page.emulateMedia({ colorScheme: 'dark' });
+      for (const path of ['/', `/q/${id}`, `/topics/${topic}`]) {
+        await page.goto(`${baseURL(exam)}${path}`);
+        await expect(page.locator('h1')).toBeVisible();
+        const selectors =
+          path === '/'
+            ? ['.siblings a', '.source a']
+            : ['.siblings a', '.breadcrumb a', '.ssr-list a', '.btn.secondary'];
+        for (const selector of selectors)
+          expect(await minLinkContrast(page, selector), `${path} ${selector}`).toBeGreaterThanOrEqual(4.5);
+        await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
+      }
+      await screenshot(page, exam, 'ssr-topic-dark', testInfo.project.name);
     });
 
     test('不正トークンで接続に失敗したときだけ警告のバナーを表示する', async ({ page }) => {
@@ -97,6 +262,10 @@ for (const exam of exams) {
         await page.goto(baseURL(exam));
         await expect(page.locator('.boot-title')).toHaveText(config.appTitle);
         await expect(page.locator('.boot-fallback')).toContainText(config.disclaimer!);
+        await page.locator('.boot-fallback a').first().click();
+        await page.locator('.ssr-list a[href^="/q/"]').first().click();
+        await page.getByText('正解と解説を見る').click();
+        await expect(page.locator('.ssr-answer h2').first()).toBeVisible();
       } finally {
         await context.close();
       }

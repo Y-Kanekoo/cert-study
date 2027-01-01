@@ -18,6 +18,7 @@ import {
   truncateText,
   validateExamConfigs,
 } from '../src/shared/seo';
+import { topicMap } from '../src/shared/content';
 import type { ExamConfig, ExamId } from '../src/shared/types';
 
 type Env = { DB: D1Database; TOKEN_SHA256: string };
@@ -109,7 +110,10 @@ describe.each(exams)('%s の公開ページ', (exam) => {
     const initial = html.slice(html.indexOf('<div id="app">'), html.indexOf('<script type="module"'));
     expect(initial).toContain('class="shell boot-fallback"');
     expect(initial).toContain(`${app(exam).questions.filter((q) => q.status === 'verified').length}問`);
-    expect(initial).not.toMatch(/<h1|<nav|role="status"|class="(?:card|source)"|<a /);
+    expect(initial).not.toMatch(/<h1|<nav|role="status"|class="(?:card|source)"/);
+    expect([...initial.matchAll(/<a ([^>]*)>([^<]*)<\/a>/g)].map((match) => match.slice(1))).toEqual(
+      app(exam).syllabus.tree.map((node) => [`href="/topics/${node.id}"`, escapeHtml(node.title)]),
+    );
   });
   it('インラインの style と実行可能な script を出力しない', async () => {
     for (const path of ['/', '/no-such-page']) {
@@ -122,14 +126,23 @@ describe.each(exams)('%s の公開ページ', (exam) => {
   it('試験情報・トップ HTML・フッターに禁止語がなく、免責と権利表記がある', async () => {
     const { config } = app(exam);
     const footer = renderLegalFooter(config);
+    const llms = await (await call(exam, '/llms.txt')).text();
+    // 分野名と問題文は試験の内容そのものなので、自作の説明文だけを検査する。
+    const listStart = llms.indexOf('\n## 収録分野\n');
+    expect(listStart).toBeGreaterThan(0);
     const texts = {
       exam: JSON.stringify(config),
       html: await (await call(exam, '/')).text(),
       footer,
-      llms: await (await call(exam, '/llms.txt')).text(),
+      llms: llms.slice(0, listStart),
+      sources: await (await call(exam, '/sources.md')).text(),
     };
     for (const [name, text] of Object.entries(texts))
       for (const word of FORBIDDEN_LEGAL_WORDS) expect(text, `${name}: ${word}`).not.toContain(word);
+    expect(texts.llms).toContain(config.disclaimer);
+    expect(texts.llms).toContain(`\n${config.copyrightNotice}\n`);
+    expect(texts.sources).toContain('無関係の独立したプロジェクトである');
+    expect(texts.sources).not.toContain('ユーザーの要望');
     expect(config.disclaimer).toContain('無関係の独立したプロジェクトです');
     expect(config.disclaimer).toContain('転載は行っていません');
     expect(footer).toContain(config.disclaimer);
@@ -147,7 +160,13 @@ describe.each(exams)('%s の公開ページ', (exam) => {
       for (const word of FORBIDDEN_LINK_SUBSTRINGS) expect(text).not.toContain(word);
   });
   it('robots・sitemap・llms を返し、どのホストで呼んでも publicUrl を使う', async () => {
-    const { config } = app(exam);
+    const { config, syllabus, questions } = app(exam);
+    const verified = questions.filter((question) => question.status === 'verified');
+    const urls = [
+      `${config.publicUrl}/`,
+      ...[...topicMap(syllabus).keys()].map((id) => `${config.publicUrl}/topics/${id}`),
+      ...verified.map((question) => `${config.publicUrl}/q/${question.id}`),
+    ];
     for (const origin of [
       'https://study.example',
       'http://study.example',
@@ -166,13 +185,11 @@ describe.each(exams)('%s の公開ページ', (exam) => {
       expect(xml).toMatch(
         /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www\.sitemaps/,
       );
-      expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((match) => match[1])).toEqual([
-        `${config.publicUrl}/`,
-      ]);
+      expect([...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((match) => match[1])).toEqual(urls);
       expect(xml).not.toContain('<lastmod>');
       const llms = await (await call(exam, '/llms.txt', undefined, origin)).text();
       expect(llms).toMatch(new RegExp(`^# ${config.appTitle}\n\n> `));
-      expect(llms).toContain(`](${config.publicUrl}/)`);
+      for (const url of urls) expect(llms).toContain(`](${url})`);
       const html = await (await call(exam, '/', undefined, origin)).text();
       expect(attribute(html, /<link rel="canonical" href="([^"]*)"/)).toBe(`${config.publicUrl}/`);
     }
@@ -337,6 +354,7 @@ describe('ビルドハッシュ', () => {
   it.each([
     ['SEO テンプレート', /shared[\\/]seo\.ts$/, 'トップへ戻る', 'トップに戻る'],
     ['Worker', /worker[\\/]index\.ts$/, 'サーバー処理に失敗しました', 'サーバー処理に失敗'],
+    ['公開ページ', /worker[\\/]ssr\.ts$/, '正解と解説を見る', '正解と解説を開く'],
   ])('%s の文言だけを変えても ETag が変わる', async (_, file, from, to) => {
     const changed = await buildWorker(await loadExam('fe'), assets, [edit(file, from, to)]);
     expect(changed.buildHash).not.toBe(app('fe').buildHash);

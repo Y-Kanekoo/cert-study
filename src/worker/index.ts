@@ -1,4 +1,5 @@
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
+import { topicMap } from '../shared/content';
 import { isCorrectChoice } from '../shared/grading';
 import {
   matchesIfNoneMatch,
@@ -19,6 +20,7 @@ import type {
   SrsState,
   Syllabus,
 } from '../shared/types';
+import { listSitemapPaths, renderQuestionPage, renderTopicPage } from './ssr';
 
 declare const __EXAM__: ExamId;
 declare const __HTML__: string;
@@ -34,6 +36,9 @@ const D1_MAX_BOUND_PARAMS = 100;
 const content = __CONTENT__;
 const contentJson = JSON.stringify(content);
 const questions = new Map(content.questions.map((q) => [q.id, q]));
+const topics = topicMap(content.syllabus);
+const sitemapPaths = listSitemapPaths(content.syllabus, content.questions);
+const CONTENT_ROUTE = /^\/(q|topics)\/([A-Za-z0-9._-]+)(\/?)$/;
 // 単体テストなどビルドを経ない実行では未定義になる。
 const BUILD_HASH = typeof __BUILD_HASH__ === 'string' && __BUILD_HASH__ ? __BUILD_HASH__ : 'dev';
 const canonicalOrigin = siteOrigin(content.exam);
@@ -362,6 +367,28 @@ async function progress(db: D1Database): Promise<Progress> {
     })),
   };
 }
+/**
+ * 問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの問題だけで描画する。
+ * 未知の ID に If-None-Match: * が付いても 304 にしないよう、存在の確認を先に行う。
+ */
+function handleContentPage(request: Request, url: URL): Response | null {
+  const match = CONTENT_ROUTE.exec(url.pathname);
+  if (!match) return null;
+  const [, kind, id, slash] = match;
+  const question = kind === 'q' ? questions.get(id) : undefined;
+  const pathNodes = kind === 'topics' ? topics.get(id) : undefined;
+  if (!question && !pathNodes) return null;
+  if (slash)
+    return new Response(null, {
+      status: 308,
+      headers: { ...baseHeaders(url), Location: `/${kind}/${id}`, 'Cache-Control': STATIC_META_CACHE },
+    });
+  const render = (): string =>
+    question
+      ? renderQuestionPage(question, content, canonicalOrigin, topics)
+      : renderTopicPage(pathNodes!, content, canonicalOrigin, topics);
+  return publicCached(request, url, render, 'text/html; charset=utf-8', `${question ? 'q' : 't'}-${id}`);
+}
 /** API 以外の GET / HEAD を処理する。一覧にないパスはすべて 404 にする */
 function handlePage(request: Request, url: URL): Response {
   const asset = (
@@ -398,24 +425,27 @@ function handlePage(request: Request, url: URL): Response {
       return asset(() => renderRobotsTxt(canonicalOrigin), 'text/plain', 'robots', STATIC_META_CACHE);
     case '/sitemap.xml':
       return asset(
-        () => renderSitemapXml(canonicalOrigin, ['/']),
+        () => renderSitemapXml(canonicalOrigin, sitemapPaths),
         'application/xml',
         'sitemap',
         STATIC_META_CACHE,
       );
     case '/llms.txt':
       return asset(
-        () => renderLlmsTxt(content.exam, content.syllabus, questions.size, canonicalOrigin),
+        () => renderLlmsTxt(content.exam, content.syllabus, content.questions, canonicalOrigin),
         'text/plain',
         'llms',
         STATIC_META_CACHE,
       );
     default:
-      return noStore(
-        url,
-        request.method === 'HEAD' ? null : renderNotFoundHtml(content.exam),
-        404,
-        'text/html; charset=utf-8',
+      return (
+        handleContentPage(request, url) ??
+        noStore(
+          url,
+          request.method === 'HEAD' ? null : renderNotFoundHtml(content.exam),
+          404,
+          'text/html; charset=utf-8',
+        )
       );
   }
 }

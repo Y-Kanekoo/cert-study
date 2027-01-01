@@ -9,7 +9,7 @@ content/<exam>/syllabus.json   シラバスツリー（大分類→中分類→�
 content/<exam>/exam.json       試験メタ情報・模擬試験の構成
 content/<exam>/questions/*.json 問題バンク（schema: content/schema/question.schema.json）
 src/shared/                    型・SM-2・採点・模擬試験の抽出・SEO と法務表記の生成（純関数、テスト対象）
-src/worker/                    Worker（API ルーティング、認証、D1 アクセス、HTML 配信）
+src/worker/                    Worker（API ルーティング、認証、D1 アクセス、HTML 配信）。公開ページの描画は ssr.ts
 src/client/                    フロントエンド（依存なしの TypeScript SPA、esbuild でバンドル）
 scripts/validate-content.ts    コンテンツ検証（スキーマ・ID 重複・topic 存在・答え範囲・exam.json の公開 URL と法務表記など）
 scripts/stats.ts               検証済み・全件の収録状況を集計
@@ -37,6 +37,9 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 | GET / HEAD | `/` | なし | SPA の HTML（メタ情報・JSON-LD・起動前の初期 HTML を含む） |
 | GET / HEAD | `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md` | なし | 埋め込みアセット |
 | GET / HEAD | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | なし | クローラ向け情報とアイコン |
+| GET / HEAD | `/q/:id` | なし | 問題ページ（SSR）。問題・選択肢・解説・関連問題 |
+| GET / HEAD | `/topics/:id` | なし | 分野ページ（SSR）。下位の分野と収録問題の一覧 |
+| GET / HEAD | `/q/:id/`, `/topics/:id/` | なし | 実在する ID だけ 308 で末尾スラッシュなしへ転送。未知の ID は 404 |
 | GET / HEAD | `/index.html` | なし | 301 で `/` へ転送 |
 | GET / HEAD | `/favicon.ico` | なし | 204（アイコンは `/icon.svg`） |
 | GET / HEAD | 上記以外の非 API パス | なし | 404 の HTML（`noindex`） |
@@ -52,6 +55,14 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 入力は全て検証（questionId がバンクに存在するか、mode 列挙値、数値範囲）。API と 405 のエラーは JSON `{error}`。
 複数選択の `choice` は元の選択肢位置をビットにした整数（`1 << index` の和）。未回答は `null` とし、Worker は範囲と `correct` の一致を検証する。
 
+### 公開ページ（SSR）と外部リンク
+
+- `/q/:id` と `/topics/:id` は Worker に埋め込んだ問題だけで描画し、D1 を使わない。JavaScript なしで読め、解答は `details` で開く。
+- サイトマップと `llms.txt` には、トップ・1 問以上ある分野・全問題を載せる。0 問の分野は両方から除外し、ページには `noindex, follow` を付ける。
+- 構造化データは `BreadcrumbList` と `LearningResource` だけにする。問題文・選択肢・解説は必ず `escapeHtml` / `safeJsonLd` を通す。
+- アプリは起動時に `/#practice?question=<id>`（公開ページ）、`/?q=<id>`（外部リンク）、`/?utm_content=<id>`（X の投稿）の順に調べ、該当する 1 問を元の選択肢の順序で始める。指定は `history.replaceState` で URL から消し、再読み込みによる再出題と履歴の重複を防ぐ。無効な ID は `/` に戻す。
+- 公開ページからアプリへのリンクは `#` 形式だけを使う。`/?q=` は同じ内容の URL を増やすため、公開ページとサイトマップには載せない。
+
 ### 公開 URL と HTTPS
 
 - canonical・`og:url`・JSON-LD・サイトマップの URL は `exam.json` の `publicUrl` だけから作る。リクエストのホストは使わない。`publicUrl` は `npm run validate` で検証する。
@@ -61,9 +72,9 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 | 対象 | `Cache-Control` | 備考 |
 | --- | --- | --- |
-| `/`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
+| `/`, `/q/:id`, `/topics/:id`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
 | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | `public, max-age=3600` | `ETag` が一致すれば 304 |
-| `/index.html` / `/favicon.ico` | `public, max-age=3600` / `public, max-age=86400` | `ETag` なし |
+| `/index.html`・末尾スラッシュの 308 / `/favicon.ico` | `public, max-age=3600` / `public, max-age=86400` | `ETag` なし |
 | 上記以外（ヘルス・認証・進捗・書き込み・エラー・HTTPS 転送） | `no-store` | `ETag` なし。認証を通る API は 401 / 503 を含めて `Vary: Authorization` を付ける |
 
 - `/api/content` と `/sources.md` には `X-Robots-Tag: noindex` を付ける。
@@ -71,7 +82,7 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 ### 画面とリンクの制約
 
-- ナビの外に新しく置くリンクの名前には、ナビの項目名と「学習」「模擬」「進捗」を含めない（E2E の部分一致ロケーターと衝突するため）。ホームの出典リンクは原典名に「シラバス」を含む既存の例外で、E2E はナビ内に絞って操作する。姉妹アプリ名は `npm run validate` で検証する。
+- アプリ画面で、ナビの外に新しく置くリンクの名前には、ナビの項目名と「学習」「模擬」「進捗」を含めない（E2E の部分一致ロケーターと衝突するため）。ホームの出典リンクは原典名に「シラバス」を含む既存の例外で、E2E はナビ内に絞って操作する。姉妹アプリ名は `npm run validate` で検証する。
 - `exam.json` の SEO・法務項目には、試験実施団体との関係を誤認させる語（`src/shared/seo.ts` の `FORBIDDEN_LEGAL_WORDS`）を使わない。
 - CSP を緩めないため、インラインの `style` と実行可能な `script` は使わない。
 
