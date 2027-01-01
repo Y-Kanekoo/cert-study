@@ -1,22 +1,27 @@
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { join } from 'node:path';
-import { leafIds, topicMap, validateQuestionLinks } from '../src/shared/content';
+import { leafIds, topicMap, topicQuestionCounts, validateQuestionLinks } from '../src/shared/content';
 import { validateExamConfigs } from '../src/shared/seo';
 import type { ExamConfig, ExamId } from '../src/shared/types';
 import { exams, loadExam, readJson } from './content';
 import { detectDuplicates } from './duplicates';
 import { detectAnswerClues } from './quality';
+import { validateResources } from './resources';
 
 async function main(): Promise<void> {
   const schema = await readJson<Record<string, unknown>>(join('content', 'schema', 'question.schema.json'));
+  const resourcesSchema = await readJson<Record<string, unknown>>(
+    join('content', 'schema', 'resources.schema.json'),
+  );
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
   const validate = ajv.compile(schema);
+  const validateResourcesSchema = ajv.compile(resourcesSchema);
   let errors = 0;
   const configs: Partial<Record<ExamId, ExamConfig>> = {};
   for (const exam of exams) {
-    const { config, syllabus, questions } = await loadExam(exam);
+    const { config, syllabus, questions, resources } = await loadExam(exam);
     configs[exam] = config;
     if (!validate(questions)) {
       for (const error of validate.errors ?? [])
@@ -38,6 +43,18 @@ async function main(): Promise<void> {
     console.log(`${exam}: 正答の手掛かりの警告 ${qualityWarnings.length}件`);
     const verified = questions.filter((q) => q.status === 'verified');
     const map = topicMap(syllabus);
+    // 形が崩れたまま個別の規則を調べると例外になるため、スキーマを通ったときだけ続ける。
+    const resourceErrors = !resources
+      ? [`${exam}: resources.json がありません`]
+      : validateResourcesSchema(resources)
+        ? validateResources(resources, exam, new Set(topicQuestionCounts(verified, map).keys()))
+        : (validateResourcesSchema.errors ?? []).map(
+            (error) => `${exam}: resources.json: ${error.instancePath} ${error.message}`,
+          );
+    for (const message of resourceErrors) {
+      console.error(message);
+      errors++;
+    }
     const answerCounts = [0, 0, 0, 0];
     for (const q of questions) if (q.type === 'mcq' && q.answer !== undefined) answerCounts[q.answer]++;
     const major =

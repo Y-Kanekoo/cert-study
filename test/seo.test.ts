@@ -30,6 +30,7 @@ const csp =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const revalidated = [
   '/',
+  '/guide',
   '/app.js',
   '/app.css',
   '/manifest.webmanifest',
@@ -107,7 +108,7 @@ describe.each(exams)('%s の公開ページ', (exam) => {
   });
   it('起動前の HTML に E2E の起動判定と衝突する要素を含めない', async () => {
     const html = await (await call(exam, '/')).text();
-    const initial = html.slice(html.indexOf('<div id="app">'), html.indexOf('<script type="module"'));
+    const initial = html.slice(html.indexOf('<div id="app"'), html.indexOf('<script type="module"'));
     expect(initial).toContain('class="shell boot-fallback"');
     expect(initial).toContain(`${app(exam).questions.filter((q) => q.status === 'verified').length}問`);
     expect(initial).not.toMatch(/<h1|<nav|role="status"|class="(?:card|source)"/);
@@ -164,6 +165,7 @@ describe.each(exams)('%s の公開ページ', (exam) => {
     const verified = questions.filter((question) => question.status === 'verified');
     const urls = [
       `${config.publicUrl}/`,
+      `${config.publicUrl}/guide`,
       ...[...topicMap(syllabus).keys()].map((id) => `${config.publicUrl}/topics/${id}`),
       ...verified.map((question) => `${config.publicUrl}/q/${question.id}`),
     ];
@@ -491,6 +493,19 @@ describe('SEO の純関数', () => {
     const jsonLd = attribute(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/) ?? '';
     expect(jsonLd).not.toMatch(/[<>&\u2028\u2029]/);
     expect((JSON.parse(jsonLd) as { name: string }).name).toBe(attack);
+  });
+  it('起動前の HTML では 0 問の分野にリンクを張らない', async () => {
+    const { config, syllabus, questions } = app('fe');
+    const [first, second] = syllabus.tree;
+    const question = questions.find((item) => topicMap(syllabus).get(item.topic)?.[0].id === first.id)!;
+    const { code } = await buildWorker({ config, syllabus, questions: [question] }, assets);
+    const html = await (await (await load(code))(new Request('https://study.example/'), env)).text();
+    expect(html).toContain(`<li><a href="/topics/${first.id}">${escapeHtml(first.title)}</a></li>`);
+    expect(html).toContain(`<li>${escapeHtml(second.title)}</li>`);
+    expect(html.match(/href="\/topics\//g)).toHaveLength(1);
+    // 省略時はこれまでどおり全分野にリンクを張る。
+    const all = renderHomeBootFallback(config, syllabus, 1, true);
+    expect(all.match(/href="\/topics\//g)).toHaveLength(syllabus.tree.length);
   });
   it('未定義の目印を含むテンプレートを拒否する', () => {
     const { config, syllabus } = app('fe');

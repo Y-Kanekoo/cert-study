@@ -1,6 +1,6 @@
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { topicMap } from '../shared/content';
-import { isCorrectChoice } from '../shared/grading';
+import { guideLabel, guideModeOf, type ExamResources } from '../shared/resources';
 import {
   matchesIfNoneMatch,
   renderIconSvg,
@@ -20,6 +20,8 @@ import type {
   SrsState,
   Syllabus,
 } from '../shared/types';
+import { IMPORT_LIMITS, isObject, validateAttempt, validateSession } from '../shared/validation';
+import { renderGuidePage } from './guide';
 import { listSitemapPaths, renderQuestionPage, renderTopicPage } from './ssr';
 
 declare const __EXAM__: ExamId;
@@ -30,6 +32,7 @@ declare const __MANIFEST__: string;
 declare const __SOURCES__: string;
 declare const __CONTENT__: { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 declare const __BUILD_HASH__: string | undefined;
+declare const __RESOURCES__: ExamResources | undefined;
 
 type Env = { DB: D1Database; TOKEN_SHA256: string; EXAM?: string };
 const D1_MAX_BOUND_PARAMS = 100;
@@ -37,7 +40,9 @@ const content = __CONTENT__;
 const contentJson = JSON.stringify(content);
 const questions = new Map(content.questions.map((q) => [q.id, q]));
 const topics = topicMap(content.syllabus);
-const sitemapPaths = listSitemapPaths(content.syllabus, content.questions);
+// 単体テストなどビルドを経ない実行では未定義になる。その場合 /guide は公開しない。
+const resources = typeof __RESOURCES__ === 'object' && __RESOURCES__ !== null ? __RESOURCES__ : null;
+const sitemapPaths = listSitemapPaths(content.syllabus, content.questions, resources ? ['/guide'] : []);
 const CONTENT_ROUTE = /^\/(q|topics)\/([A-Za-z0-9._-]+)(\/?)$/;
 // 単体テストなどビルドを経ない実行では未定義になる。
 const BUILD_HASH = typeof __BUILD_HASH__ === 'string' && __BUILD_HASH__ ? __BUILD_HASH__ : 'dev';
@@ -100,15 +105,6 @@ function json(url: URL, value: unknown, status = 200, extra: Record<string, stri
 function fail(url: URL, message: string, status = 400, extra: Record<string, string> = {}): Response {
   return json(url, { error: message }, status, extra);
 }
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-function date(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
-}
-function integer(value: unknown, min: number, max: number): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
-}
 async function parseBody(request: Request): Promise<unknown> {
   try {
     return await request.json();
@@ -128,56 +124,8 @@ async function authorized(request: Request, url: URL, env: Env): Promise<Respons
   for (let i = 0; i < 32; i++) diff |= actual[i] ^ expected[i];
   return diff === 0 ? null : fail(url, 'トークンが正しくありません', 401, VARY_AUTH);
 }
-function validateAttempt(value: unknown): value is Attempt {
-  if (!isObject(value) || typeof value.questionId !== 'string' || !questions.has(value.questionId))
-    return false;
-  const q = questions.get(value.questionId)!;
-  if (
-    !['practice', 'review', 'retention', 'mock'].includes(String(value.mode)) ||
-    typeof value.correct !== 'boolean' ||
-    !integer(value.elapsedMs, 0, 86400000) ||
-    !date(value.createdAt)
-  )
-    return false;
-  if (q.type === 'mcq') {
-    if (!integer(value.choice, 0, 3) && value.choice !== null) return false;
-    if (value.correct !== (value.choice === q.answer)) return false;
-    if (value.selfScore != null) return false;
-  }
-  if (q.type === 'multi') {
-    if (!integer(value.choice, 0, (1 << (q.choices?.length ?? 0)) - 1) && value.choice !== null) return false;
-    if (value.correct !== isCorrectChoice(q, value.choice as number | null)) return false;
-    if (value.selfScore != null) return false;
-  }
-  if (
-    q.type === 'self' &&
-    (!integer(value.selfScore, 0, 2) || value.correct !== value.selfScore >= 1 || value.choice != null)
-  )
-    return false;
-  if (value.lowConfidence !== undefined && typeof value.lowConfidence !== 'boolean') return false;
-  return value.mode === 'retention'
-    ? integer(value.gapDays, 3, 30) && [3, 7, 14, 30].includes(value.gapDays)
-    : value.gapDays == null;
-}
-function validateSession(value: unknown): value is Session {
-  return (
-    isObject(value) &&
-    (value.kind === 'practice' || value.kind === 'mock') &&
-    (value.mockId === undefined ||
-      value.mockId === null ||
-      (typeof value.mockId === 'string' && content.exam.mockExams.some((m) => m.id === value.mockId))) &&
-    date(value.startedAt) &&
-    date(value.finishedAt) &&
-    integer(value.total, 0, 1000) &&
-    integer(value.correct, 0, value.total) &&
-    typeof value.scoreRatio === 'number' &&
-    value.scoreRatio >= 0 &&
-    value.scoreRatio <= 1 &&
-    Math.abs(value.scoreRatio - (value.total ? value.correct / value.total : 0)) < 0.0001 &&
-    (value.passed === undefined || value.passed === null || typeof value.passed === 'boolean') &&
-    isObject(value.detail)
-  );
-}
+const isAttempt = (value: unknown): value is Attempt => validateAttempt(value, questions);
+const isSession = (value: unknown): value is Session => validateSession(value, content.exam.mockExams);
 function rowSrs(row: Record<string, unknown>): SrsState {
   return {
     questionId: String(row.question_id),
@@ -368,26 +316,30 @@ async function progress(db: D1Database): Promise<Progress> {
   };
 }
 /**
- * 問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの問題だけで描画する。
+ * 試験ガイド・問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの内容だけで描画する。
  * 未知の ID に If-None-Match: * が付いても 304 にしないよう、存在の確認を先に行う。
  */
 function handleContentPage(request: Request, url: URL): Response | null {
+  const moved = (path: string): Response =>
+    new Response(null, {
+      status: 308,
+      headers: { ...baseHeaders(url), Location: path, 'Cache-Control': STATIC_META_CACHE },
+    });
+  const page = (render: () => string, etagKey: string): Response =>
+    publicCached(request, url, render, 'text/html; charset=utf-8', etagKey);
+  if (resources && url.pathname === '/guide/') return moved('/guide');
+  if (resources && url.pathname === '/guide')
+    return page(() => renderGuidePage(resources, content, canonicalOrigin, topics), 'guide');
   const match = CONTENT_ROUTE.exec(url.pathname);
   if (!match) return null;
   const [, kind, id, slash] = match;
   const question = kind === 'q' ? questions.get(id) : undefined;
   const pathNodes = kind === 'topics' ? topics.get(id) : undefined;
   if (!question && !pathNodes) return null;
-  if (slash)
-    return new Response(null, {
-      status: 308,
-      headers: { ...baseHeaders(url), Location: `/${kind}/${id}`, 'Cache-Control': STATIC_META_CACHE },
-    });
-  const render = (): string =>
-    question
-      ? renderQuestionPage(question, content, canonicalOrigin, topics)
-      : renderTopicPage(pathNodes!, content, canonicalOrigin, topics);
-  return publicCached(request, url, render, 'text/html; charset=utf-8', `${question ? 'q' : 't'}-${id}`);
+  if (slash) return moved(`/${kind}/${id}`);
+  return question
+    ? page(() => renderQuestionPage(question, content, canonicalOrigin, topics), `q-${id}`)
+    : page(() => renderTopicPage(pathNodes!, content, canonicalOrigin, topics), `t-${id}`);
 }
 /** API 以外の GET / HEAD を処理する。一覧にないパスはすべて 404 にする */
 function handlePage(request: Request, url: URL): Response {
@@ -432,7 +384,10 @@ function handlePage(request: Request, url: URL): Response {
       );
     case '/llms.txt':
       return asset(
-        () => renderLlmsTxt(content.exam, content.syllabus, content.questions, canonicalOrigin),
+        () =>
+          renderLlmsTxt(content.exam, content.syllabus, content.questions, canonicalOrigin, {
+            guideLabel: guideLabel(guideModeOf(resources)),
+          }),
         'text/plain',
         'llms',
         STATIC_META_CACHE,
@@ -501,13 +456,13 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (request.method === 'POST' && path === '/api/attempts') {
       const body = await parseBody(request);
       const items = Array.isArray(body) ? body : [body];
-      if (!items.length || items.length > 500 || !items.every(validateAttempt))
+      if (!items.length || items.length > 500 || !items.every(isAttempt))
         return reject('解答データが不正です');
       return reply({ states: await recordAttempts(env.DB, items as Attempt[]) });
     }
     if (request.method === 'POST' && path === '/api/sessions') {
       const body = await parseBody(request);
-      if (!validateSession(body)) return reject('セッションデータが不正です');
+      if (!isSession(body)) return reject('セッションデータが不正です');
       await writeBatches(env.DB, [sessionStatement(env.DB, body)]);
       return reply({ ok: true });
     }
@@ -517,10 +472,10 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         !isObject(body) ||
         !Array.isArray(body.attempts) ||
         !Array.isArray(body.sessions) ||
-        body.attempts.length > 5000 ||
-        body.sessions.length > 1000 ||
-        !body.attempts.every(validateAttempt) ||
-        !body.sessions.every(validateSession)
+        body.attempts.length > IMPORT_LIMITS.attempts ||
+        body.sessions.length > IMPORT_LIMITS.sessions ||
+        !body.attempts.every(isAttempt) ||
+        !body.sessions.every(isSession)
       )
         return reject('取り込みデータが不正です');
       const attempts = body.attempts as Attempt[];

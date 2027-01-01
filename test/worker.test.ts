@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import type { Attempt, ExamConfig, Question, Session, Syllabus } from '../src/shared/types';
+import type { Attempt, ExamConfig, Progress, Question, Session, Syllabus } from '../src/shared/types';
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8')) as T;
 const config = read<ExamConfig>('content/fe/exam.json');
@@ -158,6 +158,27 @@ describe('Worker API と D1', () => {
     expect((await call('/api/import', 'POST', { attempts: [attempt], sessions: [] })).status).toBe(200);
     const progress = (await (await call('/api/progress')).json()) as { attempts: Attempt[] };
     expect(progress.attempts[0].questionId).toBe(questions[1].id);
+  });
+  it.each([30, 5000])('[RV-4] 同じ問題の %i 回連続正解を取り込んでも 500 にならない', async (count) => {
+    const reset = () => call('/api/progress', 'DELETE', undefined, true, { 'X-Confirm': 'reset' });
+    expect((await reset()).status).toBe(200);
+    const attempts: Attempt[] = Array.from({ length: count }, (_, index) => ({
+      questionId: questions[0].id,
+      mode: 'practice',
+      correct: true,
+      choice: questions[0].answer,
+      elapsedMs: 1000,
+      createdAt: new Date(Date.UTC(2026, 9, 1) + index * 60000).toISOString(),
+    }));
+    expect((await call('/api/import', 'POST', { attempts, sessions: [] })).status).toBe(200);
+    const next = { ...attempts[0], createdAt: '2026-12-01T00:00:00.000Z' };
+    expect((await call('/api/attempts', 'POST', next)).status).toBe(200);
+    const progress = (await (await call('/api/progress')).json()) as Progress;
+    expect(progress.attempts).toHaveLength(count + 1);
+    expect(progress.srs).toHaveLength(1);
+    expect(progress.srs[0]).toMatchObject({ intervalDays: 36500, repetitions: count + 1 });
+    expect(Number.isFinite(Date.parse(progress.srs[0].dueAt))).toBe(true);
+    expect((await reset()).status).toBe(200);
   });
   it('非公開の API とエラーをキャッシュさせない', async () => {
     const attempt: Attempt = {

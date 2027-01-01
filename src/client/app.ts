@@ -1,5 +1,15 @@
 import {
+  RESTORE_LIMITS,
+  RestoreError,
+  diffProgressForImport,
+  parseBackup,
+  planRestore,
+  type ProgressBackup,
+  type RestoreMode,
+} from '../shared/backup';
+import {
   aggregateTopics,
+  applyAttempts,
   composeMock,
   mockTypes,
   retentionRates,
@@ -8,10 +18,10 @@ import {
   weakTopics,
 } from '../shared/study';
 import { filterPracticeQuestions, type WrongPeriod } from '../shared/filters';
-import { qualityForAttempt, updateSrs } from '../shared/sm2';
 import { isCorrectChoice, selectedIndices } from '../shared/grading';
 import { formatTopicLabel, inSubtree, topicMap } from '../shared/content';
 import { serializeAttemptsCsv } from '../shared/csv';
+import { guideLabel } from '../shared/resources';
 import { defaultDisclaimer, escapeHtml as esc, renderLegalFooter } from '../shared/seo';
 import {
   emptyProgress,
@@ -22,6 +32,8 @@ import {
   type Session,
   type Syllabus,
 } from '../shared/types';
+import { IMPORT_LIMITS } from '../shared/validation';
+import { activeBookmarks, parseRawBookmarks, toggleBookmark } from './bookmarks';
 import {
   CONTINUE_LIMIT,
   availableReviewQueue,
@@ -31,6 +43,7 @@ import {
   remainingMs,
   resolveDeepLink,
 } from './logic';
+import { restoreConfirmation, restoreNotices, writeAll } from './restore';
 
 type Content = { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 type RunMode = 'practice' | 'review' | 'retention' | 'mock';
@@ -61,8 +74,11 @@ const SELF_SCORE_LABELS = ['できなかった', '一部できた', 'できた']
 
 const root = document.getElementById('app');
 if (!root) throw new Error('画面の初期化に失敗しました');
+// 試験ガイドの有無はビルド時に決まるため、/api/content ではなく HTML の属性で受け取る。
+const guideName = guideLabel(root.dataset?.guide ?? 'none');
 let content: Content;
 let topicIndex: ReturnType<typeof topicMap> = new Map();
+let questionIds: ReadonlySet<string> = new Set();
 let progress: Progress = emptyProgress();
 let mode: 'local' | 'server' = 'local';
 let banner = '';
@@ -70,6 +86,7 @@ let bannerTone: 'info' | 'warn' = 'info';
 let run: Run | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 let progressRevision = 0;
+let importing = false;
 const $ = <T extends Element = Element>(selector: string): T | null => document.querySelector<T>(selector);
 const pct = (value: number | null): string => (value === null ? '—' : `${Math.round(value * 100)}%`);
 const now = (): string => new Date().toISOString();
@@ -78,6 +95,7 @@ const page = (): string => location.hash.slice(1).split('?')[0] || 'home';
 const baseKey = (): string => `cert-study:${content.exam.exam}`;
 const tokenKey = (): string => `${baseKey()}:token`;
 const localKey = (): string => `${baseKey()}:progress`;
+const bookmarksKey = (): string => `${baseKey()}:bookmarks`;
 const gapKey = (): string => `${baseKey()}:gap`;
 const gap = (): number => {
   const value = Number(localStorage.getItem(gapKey()));
@@ -98,6 +116,35 @@ function localProgress(): Progress {
   } catch {
     return emptyProgress();
   }
+}
+// 他のタブでの変更を取りこぼさないよう、メモリに写しを持たず毎回読み直す。
+const storedBookmarks = (): string[] => parseRawBookmarks(localStorage.getItem(bookmarksKey()));
+const bookmarks = (): ReadonlySet<string> => activeBookmarks(storedBookmarks(), questionIds);
+function bookmarkButton(questionId: string, pressed: boolean, id = ''): string {
+  return `<button type="button" class="btn secondary btn-sm bookmark-btn"${id ? ` id="${id}"` : ''} data-bookmark="${esc(questionId)}" aria-pressed="${pressed}">ブックマーク</button>`;
+}
+/** 記述の途中の内容とフォーカスを保つため、画面は描き直さずボタンの状態だけを合わせる */
+function syncBookmarkButtons(): void {
+  const active = bookmarks();
+  document
+    .querySelectorAll<HTMLButtonElement>('[data-bookmark]')
+    .forEach((button) =>
+      button.setAttribute('aria-pressed', String(active.has(button.dataset.bookmark ?? ''))),
+    );
+}
+function bindBookmarks(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-bookmark]').forEach((button) =>
+    button.addEventListener('click', () => {
+      const next = toggleBookmark(storedBookmarks(), button.dataset.bookmark ?? '', questionIds);
+      try {
+        localStorage.setItem(bookmarksKey(), JSON.stringify(next));
+      } catch {
+        setBanner('この端末の保存容量の制限により、ブックマークを保存できませんでした。', 'warn');
+        refreshBanner();
+      }
+      syncBookmarkButtons();
+    }),
+  );
 }
 function token(): string {
   return localStorage.getItem(tokenKey()) ?? '';
@@ -128,6 +175,13 @@ function setBanner(message: string, tone: typeof bannerTone): void {
   banner = message;
   bannerTone = tone;
 }
+function bannerHtml(): string {
+  return banner ? `<div class="banner banner-${bannerTone}" role="status">${esc(banner)}</div>` : '';
+}
+function refreshBanner(): void {
+  $('.banner')?.remove();
+  $('main')?.insertAdjacentHTML('beforebegin', bannerHtml());
+}
 async function connect(): Promise<void> {
   if (!token()) {
     mode = 'local';
@@ -149,24 +203,6 @@ async function connect(): Promise<void> {
         : 'サーバーに接続できないため、ローカルモードで保存しています。トークンを確認してください。',
       'warn',
     );
-  }
-}
-function applyAttempts(target: Progress, attempts: Attempt[]): void {
-  for (const attempt of attempts) {
-    target.attempts.push(attempt);
-    const index = target.srs.findIndex((state) => state.questionId === attempt.questionId);
-    const previous = index < 0 ? undefined : target.srs[index];
-    const quality = qualityForAttempt(attempt);
-    const state = updateSrs(previous, attempt.questionId, quality, attempt.createdAt);
-    if (index < 0) target.srs.push(state);
-    else target.srs[index] = state;
-    if (attempt.mode === 'retention')
-      target.retentionChecks.push({
-        questionId: attempt.questionId,
-        gapDays: attempt.gapDays ?? 7,
-        correct: attempt.correct,
-        createdAt: attempt.createdAt,
-      });
   }
 }
 function refreshIfIdle(): void {
@@ -216,6 +252,81 @@ async function persistSession(session: Session): Promise<void> {
   saveLocal();
   refreshIfIdle();
 }
+/** 端末の履歴のうち、サーバーにない分だけを取り込む */
+async function importLocal(): Promise<void> {
+  // 同じタブでの二重送信を防ぐ。別のタブや端末との同時実行までは防げない。
+  if (importing) return;
+  importing = true;
+  const button = $<HTMLButtonElement>('#import');
+  if (button) button.disabled = true;
+  try {
+    const raw = localStorage.getItem(localKey());
+    const local = localProgress();
+    const revision = progressRevision;
+    let latest = await api<Progress>('/api/progress');
+    const { attempts, sessions, skippedAttempts, skippedSessions } = diffProgressForImport(local, latest);
+    if (attempts.length > IMPORT_LIMITS.attempts || sessions.length > IMPORT_LIMITS.sessions)
+      throw new Error(
+        `新しい履歴が 1 回の取り込みの上限（解答 ${IMPORT_LIMITS.attempts}件・セッション ${IMPORT_LIMITS.sessions}件）を超えています`,
+      );
+    const hasNew = attempts.length > 0 || sessions.length > 0;
+    if (hasNew) await api('/api/import', 'POST', { attempts, sessions });
+    // 取り込み中に端末へ追加された履歴があれば消さない。次回も重複は除かれる。
+    if (localStorage.getItem(localKey()) === raw) localStorage.removeItem(localKey());
+    if (hasNew) latest = await api<Progress>('/api/progress');
+    if (revision === progressRevision && mode === 'server') progress = latest;
+    setBanner(
+      hasNew
+        ? `ローカル履歴を取り込みました（新規 解答 ${attempts.length}件・セッション ${sessions.length}件／重複除外 ${skippedAttempts + skippedSessions}件）。`
+        : '取り込み対象の新しい履歴はありませんでした（サーバーと同期済み）。',
+      'info',
+    );
+  } catch (error) {
+    alert(error instanceof Error ? error.message : '取り込みに失敗しました');
+  } finally {
+    importing = false;
+    refreshIfIdle();
+  }
+}
+/** 書き出した JSON を端末の履歴へ戻す。検証と再計算がすべて終わるまで、現在の履歴には触れない */
+async function restoreLocal(file: File, restoreMode: RestoreMode): Promise<void> {
+  const ensureLocal = (): void => {
+    if (mode !== 'local')
+      throw new RestoreError('サーバー接続へ切り替わったためローカル復元を中止しました。');
+  };
+  try {
+    if (file.size > RESTORE_LIMITS.bytes)
+      throw new RestoreError('バックアップを復元できません: ファイルが 10 MiB を超えています');
+    const data = parseBackup(await file.text(), {
+      exam: content.exam.exam,
+      questions: content.questions,
+      mockExams: content.exam.mockExams,
+    });
+    ensureLocal();
+    const current = { progress: localProgress(), bookmarks: storedBookmarks() };
+    const plan = planRestore(data, restoreMode, current);
+    if (!confirm(restoreConfirmation(restoreMode, data, current, plan))) return;
+    ensureLocal();
+    writeAll(localStorage, [
+      [localKey(), JSON.stringify(plan.progress)],
+      ...(plan.bookmarks ? [[bookmarksKey(), JSON.stringify(plan.bookmarks)] as const] : []),
+    ]);
+    progress = plan.progress;
+    const notices = restoreNotices(data);
+    setBanner(
+      [`履歴を復元しました（解答 ${progress.attempts.length}件）。`, ...notices].join(' '),
+      notices.length ? 'warn' : 'info',
+    );
+  } catch (error) {
+    setBanner(
+      error instanceof RestoreError
+        ? error.message
+        : 'ファイルを処理できませんでした。履歴は変更していません。',
+      'warn',
+    );
+  }
+  refreshIfIdle();
+}
 function navigate(target: string): void {
   location.hash = target;
   render();
@@ -234,7 +345,7 @@ function nav(): string {
   return `<nav class="nav" aria-label="メイン">${items.map(([id, title]) => `<a href="#${id}" ${page() === id ? 'aria-current="page"' : ''}>${title}</a>`).join('')}</nav>`;
 }
 function shell(body: string): void {
-  root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${banner ? `<div class="banner banner-${bannerTone}" role="status">${esc(banner)}</div>` : ''}<main>${body}</main>${renderLegalFooter(content.exam)}</div>`;
+  root!.innerHTML = `<div class="shell"><header class="top"><h1>${esc(content.exam.appTitle)}</h1><span class="muted">${esc(content.exam.shortName)}</span></header>${nav()}${bannerHtml()}<main>${body}</main>${renderLegalFooter(content.exam)}</div>`;
 }
 function home(): void {
   const stats = homeStats(progress, new Date(), content.questions);
@@ -243,7 +354,7 @@ function home(): void {
     ? `<section class="panel notes-panel"><h3>試験の目安・注記</h3><ul class="notes-list">${content.exam.notes.map((note) => `<li>${esc(note)}</li>`).join('')}</ul></section>`
     : '';
   shell(
-    `<h2>学習ダッシュボード</h2><div class="grid cards"><div class="card"><span>今日の復習</span><strong>${stats.due}問</strong></div><div class="card"><span>定着率</span><strong>${pct(stats.retentionRate)}</strong></div><div class="card"><span>解答数</span><strong>${stats.answered}問</strong></div><div class="card"><span>正答率</span><strong>${pct(stats.accuracy)}</strong></div><div class="card"><span>連続学習日数</span><strong>${stats.streak}日</strong></div></div><div class="actions"><button class="btn" data-go="practice">練習</button><button class="btn" data-go="review">復習</button><button class="btn" data-go="retention">定着チェック</button><button class="btn secondary" data-go="mock">模擬試験</button><button class="btn secondary" data-go="syllabus">シラバス</button><button class="btn secondary" data-go="analytics">分析</button></div><p class="source">基準: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name)} ${esc(source.version)}（公式PDF）</a></p>${notes}${content.questions.length ? '' : '<p class="panel">検証済みの問題はまだありません。シラバスは閲覧できます。</p>'}`,
+    `<h2>学習ダッシュボード</h2><div class="grid cards"><div class="card"><span>今日の復習</span><strong>${stats.due}問</strong></div><div class="card"><span>定着率</span><strong>${pct(stats.retentionRate)}</strong></div><div class="card"><span>解答数</span><strong>${stats.answered}問</strong></div><div class="card"><span>正答率</span><strong>${pct(stats.accuracy)}</strong></div><div class="card"><span>連続学習日数</span><strong>${stats.streak}日</strong></div></div><div class="actions"><button class="btn" data-go="practice">練習</button><button class="btn" data-go="review">復習</button><button class="btn" data-go="retention">定着チェック</button><button class="btn secondary" data-go="mock">模擬試験</button><button class="btn secondary" data-go="syllabus">シラバス</button><button class="btn secondary" data-go="analytics">分析</button></div><p class="source">基準: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name)} ${esc(source.version)}（公式PDF）</a></p>${notes}${guideName ? `<p class="guide-link"><a href="/guide">${esc(guideName)}</a></p>` : ''}${content.questions.length ? '' : '<p class="panel">検証済みの問題はまだありません。シラバスは閲覧できます。</p>'}`,
   );
   bindGo();
 }
@@ -293,7 +404,7 @@ function practice(): void {
     { value: 'last-90-days', label: '90日以内' },
   ];
   shell(
-    `<h2>練習</h2><form class="form panel" id="practice-form"><label>トピック<select name="topic">${options}</select></label><label>難易度<select name="difficulty"><option value="">すべて</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label class="inline"><input type="checkbox" name="unanswered">未回答のみ</label><label class="inline"><input type="checkbox" name="wrong">間違えた問題のみ</label><label>誤答の期間<select name="wrongPeriod" disabled>${periods.map((period) => `<option value="${period.value}" ${period.value === 'latest-wrong' ? 'selected' : ''}>${period.label}</option>`).join('')}</select></label><label class="inline"><input type="checkbox" name="unresolved" disabled>未克服のみ</label><label>問題数<input type="number" name="count" min="1" max="100" value="10"></label><button class="btn" type="submit">開始</button></form>`,
+    `<h2>練習</h2><form class="form panel" id="practice-form"><label>トピック<select name="topic">${options}</select></label><label>難易度<select name="difficulty"><option value="">すべて</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label class="inline"><input type="checkbox" name="unanswered">未回答のみ</label><label class="inline"><input type="checkbox" name="wrong">間違えた問題のみ</label><label>誤答の期間<select name="wrongPeriod" disabled>${periods.map((period) => `<option value="${period.value}" ${period.value === 'latest-wrong' ? 'selected' : ''}>${period.label}</option>`).join('')}</select></label><label class="inline"><input type="checkbox" name="unresolved" disabled>未克服のみ</label><label class="inline"><input type="checkbox" name="bookmarked">ブックマークのみ（${bookmarks().size}問）</label><label>問題数<input type="number" name="count" min="1" max="100" value="10"></label><button class="btn" type="submit">開始</button></form>`,
   );
   const wrongCheckbox = $<HTMLInputElement>('[name="wrong"]');
   wrongCheckbox?.addEventListener('change', () => {
@@ -317,6 +428,8 @@ function practice(): void {
         wrongOnly: data.has('wrong'),
         wrongPeriod: periods.find((period) => period.value === data.get('wrongPeriod'))?.value,
         unresolvedOnly: data.has('unresolved'),
+        bookmarkedOnly: data.has('bookmarked'),
+        bookmarkedIds: bookmarks(),
       },
       now(),
     );
@@ -477,8 +590,9 @@ function renderRun(): void {
       ? `<div class="palette" aria-label="問題一覧">${run.questions.map((item, i) => `<button data-index="${i}" class="${i === run!.current ? 'active' : ''} ${run!.answers[item.id] ? 'answered' : ''} ${run!.flags.has(item.id) ? 'flagged' : ''}" aria-label="${i + 1}問目">${i + 1}</button>`).join('')}</div>`
       : '';
   shell(
-    `<div class="panel"><div class="inline"><span>${run.current + 1} / ${run.questions.length}</span>${run.mode === 'mock' ? `<span class="timer" id="timer" role="timer" aria-label="残り時間">残り時間 ${formatTime(remainingMs(run.startedAt, run.minutes ?? 0, Date.now()))}</span>` : ''}</div><p class="muted">${esc(formatTopicLabel(q.topic, topicIndex))}・難易度 ${q.difficulty}${q.k ? `・K${q.k}` : ''}</p><p class="question">${esc(q.question)}</p>${q.code ? `<pre class="code">${esc(q.code)}</pre>` : ''}${choiceHtml}${q.type !== 'self' && !feedback ? `<label class="inline"><input type="checkbox" id="uncertain" ${run.uncertain.has(q.id) ? 'checked' : ''}>自信なし</label>` : ''}${feedback ? `<div class="feedback"><strong>${esc(run.feedback)}</strong>${correctChoice}<p>${esc(q.explanation)}</p>${notes}${selfFeedback}</div>` : ''}<div class="actions">${run.mode === 'mock' ? `<button class="btn secondary" id="flag">${run.flags.has(q.id) ? '見直し解除' : '見直しに追加'}</button>` : ''}${immediate ? `<button class="btn" id="next" ${!answer || (q.type === 'multi' && !feedback) || (q.type === 'self' && answer.selfScore === undefined) ? 'disabled' : ''}>${run.current + 1 === run.questions.length ? '結果を見る' : '次の問題'}</button>` : `<button class="btn secondary" id="prev" ${run.current === 0 ? 'disabled' : ''}>前へ</button><button class="btn secondary" id="next" ${run.current + 1 === run.questions.length ? 'disabled' : ''}>次へ</button><button class="btn" id="submit">提出する</button>`}</div>${palette}</div>`,
+    `<div class="panel"><div class="inline"><span>${run.current + 1} / ${run.questions.length}</span>${run.mode === 'mock' ? `<span class="timer" id="timer" role="timer" aria-label="残り時間">残り時間 ${formatTime(remainingMs(run.startedAt, run.minutes ?? 0, Date.now()))}</span>` : ''}${bookmarkButton(q.id, bookmarks().has(q.id), 'bookmark')}</div><p class="muted">${esc(formatTopicLabel(q.topic, topicIndex))}・難易度 ${q.difficulty}${q.k ? `・K${q.k}` : ''}</p><p class="question">${esc(q.question)}</p>${q.code ? `<pre class="code">${esc(q.code)}</pre>` : ''}${choiceHtml}${q.type !== 'self' && !feedback ? `<label class="inline"><input type="checkbox" id="uncertain" ${run.uncertain.has(q.id) ? 'checked' : ''}>自信なし</label>` : ''}${feedback ? `<div class="feedback"><strong>${esc(run.feedback)}</strong>${correctChoice}<p>${esc(q.explanation)}</p>${notes}${selfFeedback}</div>` : ''}<div class="actions">${run.mode === 'mock' ? `<button class="btn secondary" id="flag">${run.flags.has(q.id) ? '見直し解除' : '見直しに追加'}</button>` : ''}${immediate ? `<button class="btn" id="next" ${!answer || (q.type === 'multi' && !feedback) || (q.type === 'self' && answer.selfScore === undefined) ? 'disabled' : ''}>${run.current + 1 === run.questions.length ? '結果を見る' : '次の問題'}</button>` : `<button class="btn secondary" id="prev" ${run.current === 0 ? 'disabled' : ''}>前へ</button><button class="btn secondary" id="next" ${run.current + 1 === run.questions.length ? 'disabled' : ''}>次へ</button><button class="btn" id="submit">提出する</button>`}</div>${palette}</div>`,
   );
+  bindBookmarks();
   $('#uncertain')?.addEventListener('change', (event) => {
     if ((event.target as HTMLInputElement).checked) run!.uncertain.add(q.id);
     else run!.uncertain.delete(q.id);
@@ -705,6 +819,7 @@ function renderResult(): void {
   const followUp = current.deepLinkTopic
     ? `${continueCount ? `<button class="btn" id="continue-topic">同じ分野を続けて${continueCount}問解く</button>` : '<p class="muted">この分野のほかの問題はありません。</p>'}<button class="btn secondary" id="go-home">トップへ</button>`
     : '';
+  const marked = bookmarks();
   const majors = content.syllabus.tree
     .map((node) => {
       const items = current.questions.filter((q) => topicIndex.get(q.topic)?.[0]?.id === node.id);
@@ -722,12 +837,13 @@ function renderResult(): void {
       .map((q) => {
         const a = current.answers[q.id];
         const hit = isCorrect(q, a);
-        return `<li><strong>${esc(q.question)}</strong><p class="${hit ? 'good' : 'bad'}">${hit ? '正解' : '不正解'}${q.type !== 'self' ? `・正解: ${correctChoices(q, current.orders[q.id] ?? [])}` : ''}</p>${q.type === 'self' ? selfReview(q, a) : ''}<p>${esc(q.explanation)}</p>${q.type !== 'self' && q.choiceNotes ? `<ul>${(current.orders[q.id] ?? []).map((original, i) => `<li>${choiceLabel(i)}. ${esc(q.choices?.[original])}: ${esc(q.choiceNotes?.[original])}</li>`).join('')}</ul>` : ''}</li>`;
+        return `<li><strong>${esc(q.question)}</strong> ${bookmarkButton(q.id, marked.has(q.id))}<p class="${hit ? 'good' : 'bad'}">${hit ? '正解' : '不正解'}${q.type !== 'self' ? `・正解: ${correctChoices(q, current.orders[q.id] ?? [])}` : ''}</p>${q.type === 'self' ? selfReview(q, a) : ''}<p>${esc(q.explanation)}</p>${q.type !== 'self' && q.choiceNotes ? `<ul>${(current.orders[q.id] ?? []).map((original, i) => `<li>${choiceLabel(i)}. ${esc(q.choices?.[original])}: ${esc(q.choiceNotes?.[original])}</li>`).join('')}</ul>` : ''}</li>`;
       })
       .join(
         '',
       )}</ol><div class="actions">${followUp}<button class="btn${followUp ? ' secondary' : ''}" id="end-run">戻る</button></div></div>`,
   );
+  bindBookmarks();
   $('#continue-topic')?.addEventListener('click', () =>
     startRun('practice', shuffle(rest).slice(0, continueCount)),
   );
@@ -769,7 +885,7 @@ function analytics(): void {
 function settings(): void {
   const local = localProgress();
   shell(
-    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p><p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
+    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && !importing && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>JSON から復元</h3><label class="form">復元の方法<select id="restore-mode"><option value="replace">現在の履歴を上書きする</option><option value="merge">現在の履歴に追加する（重複は除く）</option></select></label><div class="actions"><button class="btn secondary" id="restore-local" ${mode === 'local' ? '' : 'disabled'}>JSON ファイルを選ぶ</button><input type="file" id="restore-file" accept=".json,application/json" aria-label="復元する JSON ファイル" hidden></div><p class="muted">${mode === 'local' ? '書き出した JSON の履歴とブックマークを、この端末に戻します。' : 'ローカル保存モードで利用できます（サーバー接続中は利用できません）'}</p></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p>${guideName ? `<p><a href="/guide">${esc(guideName)}</a></p>` : ''}<p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
   );
   $('#token-form')?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -780,26 +896,41 @@ function settings(): void {
   $('#gap')?.addEventListener('change', (event) =>
     localStorage.setItem(gapKey(), (event.target as HTMLSelectElement).value),
   );
-  $('#import')?.addEventListener('click', () => {
-    void (async () => {
-      try {
-        await api('/api/import', 'POST', { attempts: local.attempts, sessions: local.sessions });
-        localStorage.removeItem(localKey());
-        progress = await api<Progress>('/api/progress');
-        setBanner('ローカル履歴を取り込みました。', 'info');
-        render();
-      } catch (error) {
-        alert(error instanceof Error ? error.message : '取り込みに失敗しました');
-      }
-    })();
+  $('#import')?.addEventListener('click', () => void importLocal());
+  $('#restore-local')?.addEventListener('click', () => $<HTMLInputElement>('#restore-file')?.click());
+  $('#restore-file')?.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const restoreMode =
+      ($('#restore-mode') as HTMLSelectElement | null)?.value === 'merge' ? 'merge' : 'replace';
+    // 同じファイルを続けて選んでも change が起きるよう、終わったら選択を空に戻す。
+    void restoreLocal(file, restoreMode).finally(() => (input.value = ''));
   });
   $('#export')?.addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(progress, null, 2)], { type: 'application/json' });
+    const backup: ProgressBackup = {
+      schemaVersion: 1,
+      exam: content.exam.exam,
+      source: mode,
+      ...progress,
+      bookmarks: storedBookmarks(),
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = `${content.exam.exam}-progress.json`;
     link.click();
     URL.revokeObjectURL(link.href);
+    if (
+      progress.attempts.length > IMPORT_LIMITS.attempts ||
+      progress.sessions.length > IMPORT_LIMITS.sessions
+    ) {
+      setBanner(
+        'JSON を書き出しました（サーバー取り込みの 1 回あたり上限を超える件数のため、ローカル復元用として保管してください）。',
+        'warn',
+      );
+      refreshBanner();
+    }
   });
   $('#export-csv')?.addEventListener('click', () => {
     const blob = new Blob([serializeAttemptsCsv(progress.attempts, content.questions, content.syllabus)], {
@@ -812,7 +943,7 @@ function settings(): void {
     URL.revokeObjectURL(link.href);
   });
   $('#reset')?.addEventListener('click', () => {
-    if (!confirm('すべての学習履歴を削除します。よろしいですか？')) return;
+    if (!confirm('すべての学習履歴とブックマークを削除します。よろしいですか？')) return;
     void (async () => {
       if (mode === 'server') {
         try {
@@ -823,6 +954,7 @@ function settings(): void {
         }
       }
       localStorage.removeItem(localKey());
+      localStorage.removeItem(bookmarksKey());
       progress = emptyProgress();
       render();
     })();
@@ -862,6 +994,11 @@ function render(): void {
       home();
   }
 }
+/** 履歴 API のない環境では、URL を書き換えずに続ける */
+function replaceUrl(next: string): void {
+  if (typeof history !== 'undefined' && typeof history.replaceState === 'function')
+    history.replaceState(null, '', next);
+}
 /**
  * 外部リンクで指定された問題を 1 問だけ始める。再読み込みで同じ問題が再び始まり
  * 履歴が重複しないよう、見つかったかどうかによらず URL から指定を先に消す。
@@ -870,7 +1007,7 @@ function openDeepLink(): boolean {
   if (!['home', 'practice'].includes(page())) return false;
   const { question, hadParam } = resolveDeepLink(location.hash, location.search ?? '', content.questions);
   if (!hadParam) return false;
-  history.replaceState(null, '', question ? '/#practice' : '/');
+  replaceUrl(question ? '/#practice' : '/');
   if (!question) return false;
   // 投稿や公開ページで見た並びのまま解けるよう、選択肢は元の順序で出す。
   startRun('practice', [question], { deepLinkTopic: question.topic, preserveChoiceOrder: true });
@@ -881,12 +1018,15 @@ async function init(): Promise<void> {
     const pendingToken = location.hash.startsWith('#token=')
       ? decodeURIComponent(location.hash.slice(7))
       : null;
-    if (pendingToken !== null) history.replaceState(null, '', `${location.pathname}${location.search}`);
+    if (pendingToken !== null) replaceUrl(`${location.pathname}${location.search}`);
     content = await api<Content>('/api/content');
     topicIndex = topicMap(content.syllabus);
+    questionIds = new Set(content.questions.map((question) => question.id));
     if (pendingToken !== null) localStorage.setItem(tokenKey(), pendingToken);
     await connect();
     if (!openDeepLink()) render();
+    // 別のタブでの付け外しを、この画面のボタンにも反映する。
+    window.addEventListener('storage', syncBookmarkButtons);
     window.addEventListener('hashchange', render);
   } catch {
     root!.textContent = 'コンテンツを読み込めませんでした。再読み込みしてください。';

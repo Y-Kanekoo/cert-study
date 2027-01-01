@@ -1,0 +1,96 @@
+{
+  "exam": "fe",
+  "updatedAt": "2027-01-02",
+  "title": "基本情報技術者試験（FE）の試験ガイド",
+  "seoDescription": "基本情報技術者試験（FE）の試験構成、2027年度からの新試験制度の予定、科目A・科目Bの進め方をまとめた無料ガイドです。IPA の公表資料へのリンクと、オリジナル問題での演習手順を紹介します。",
+  "overview": [
+    "基本情報技術者試験は、科目A（四肢択一60問・90分）と科目B（多肢選択式20問・100分）で構成される CBT 方式の試験です。",
+    "科目B は、アルゴリズムとプログラミングが16問、情報セキュリティが4問です。本アプリの科目B 模擬も同じ比率で出題します。"
+  ],
+  "transitionNotice": {
+    "heading": "2027年度からの新試験制度",
+    "verifiedAt": "2027-01-02",
+    "summary": "IPA は2026年12月22日に、2027年度以降の試験制度を公表しました。基本情報技術者試験は新制度でも継続します。",
+    "points": [
+      "新制度での開始は2027年4月の予定です（公表時点の見込み）。これまでと同じく、通年で実施される予定です。",
+      "科目A 60問・90分、科目B 20問・100分の構成は変わりません。",
+      "科目A・科目Bとも出題範囲の表記などが一部変わりますが、試験で問う知識・技能の範囲そのものに変更はないと案内されています。",
+      "新制度のシラバスは案が公開されており、正式版（Ver.2.1.0）は2027年1月上旬頃に掲載される予定です。",
+      "本アプリの分類は、現行シラバス Ver.9.2 の構成を参考にしています。"
+    ],
+    "references": [
+      {
+        "label": "IPA: 2027年度以降の試験制度について（2026年12月22日）",
+        "url": "https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20261222.html"
+      },
+      {
+        "label": "IPA: 新試験制度の試験要綱・シラバスについて",
+        "url": "https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html"
+      },
+      {
+        "label": "経済産業省: 新たな試験区分体系などの公表（2026年12月22日）",
+        "url": "https://www.meti.go.jp/press/2026/12/20261222001.html"
+      }
+    ]
+  },
+  "roadmap": [
+    {
+      "phase": "1. 基礎を固める",
+      "goal": "科目A の全分野をひと通り解き、苦手な分野を見つけます。",
+      "recommendedAction": "分野を選んで10問ずつ解き、間違えた問題は翌日以降の復習で解き直します。",
+      "linkPath": "/#practice"
+    },
+    {
+      "phase": "2. 科目B を演習する",
+      "goal": "擬似言語の処理を手で追い、情報セキュリティの事例に慣れます。",
+      "recommendedAction": "アルゴリズムとプログラミング、情報セキュリティの分野を選び、解説を読んで考え方を確かめます。",
+      "linkPath": "/#practice"
+    },
+    {
+      "phase": "3. 時間を計って仕上げる",
+      "goal": "本番と同じ問題数と時間で、正答率60%を安定して超えることを目指します。",
+      "recommendedAction": "科目A・科目B の模擬試験を解き、分野別の結果から復習する分野を決めます。",
+      "linkPath": "/#mock"
+    }
+  ],
+  "resources": [
+    {
+      "id": "fe-ipa-minaoshi",
+      "category": "official_reference",
+      "title": "試験制度の見直しについて",
+      "provider": "独立行政法人情報処理推進機構（IPA）",
+      "description": "2027年度以降の試験制度に関する発表の一覧です。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.ipa.go.jp/shiken/minaoshi/index.html"
+    },
+    {
+      "id": "fe-ipa-syllabus",
+      "category": "official_reference",
+      "title": "試験要綱・シラバス",
+      "provider": "独立行政法人情報処理推進機構（IPA）",
+      "description": "現行の試験要綱とシラバスの掲載ページです。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.ipa.go.jp/shiken/syllabus/gaiyou.html"
+    },
+    {
+      "id": "fe-book-1",
+      "category": "book",
+      "title": "参考書",
+      "provider": "未定",
+      "description": "人の承認後に掲載する教材の枠です。承認されるまで公開ページには出ません。",
+      "isCommercial": true,
+      "approvalStatus": "pending_human_approval"
+    },
+    {
+      "id": "fe-course-1",
+      "category": "course",
+      "title": "講座",
+      "provider": "未定",
+      "description": "人の承認後に掲載する教材の枠です。承認されるまで公開ページには出ません。",
+      "isCommercial": true,
+      "approvalStatus": "pending_human_approval"
+    }
+  ]
+}

@@ -130,6 +130,7 @@ export function renderLlmsTxt(
   syllabus: Syllabus,
   questions: readonly Question[],
   origin: string,
+  { guideLabel = '' }: { guideLabel?: string } = {},
 ): string {
   const counts = topicQuestionCounts(questions, topicMap(syllabus));
   const topicLines = (nodes: SyllabusNode[], depth = 0): string =>
@@ -157,7 +158,7 @@ ${exam.copyrightNotice ? `\n${exam.copyrightNotice}\n` : ''}
 ## ページ
 
 - [トップ](${origin}/): 演習アプリ本体
-- [出典一覧](${origin}/sources.md): 参考にした公開文書と版
+${guideLabel ? `- [${guideLabel}](${origin}/guide): 試験概要・学習計画・参考情報\n` : ''}- [出典一覧](${origin}/sources.md): 参考にした公開文書と版
 
 ${siblings ? `## 姉妹アプリ\n\n${siblings}\n` : ''}## 収録分野
 
@@ -188,6 +189,7 @@ export function buildHomeJsonLd(exam: ExamConfig, origin: string): Record<string
 }
 /**
  * SPA 起動前にクローラへ見せる初期 HTML。
+ * linkedTopicIds を渡すと、索引対象から外した 0 問の分野にはリンクを張らない。
  * E2E は h1 の表示で起動完了を判定するため、h1・nav・.card・.source・role="status" を含めない。
  */
 export function renderHomeBootFallback(
@@ -195,11 +197,13 @@ export function renderHomeBootFallback(
   syllabus: Syllabus,
   questionCount: number,
   linkTopics = false,
+  linkedTopicIds?: ReadonlySet<string>,
 ): string {
   const topics = syllabus.tree
     .map((node) => {
       const title = escapeHtml(node.title);
-      return `<li>${linkTopics ? `<a href="/topics/${escapeHtml(node.id)}">${title}</a>` : title}</li>`;
+      const linked = linkTopics && (!linkedTopicIds || linkedTopicIds.has(node.id));
+      return `<li>${linked ? `<a href="/topics/${escapeHtml(node.id)}">${title}</a>` : title}</li>`;
     })
     .join('');
   return `<div class="shell boot-fallback"><p class="boot-title">${escapeHtml(exam.appTitle)}</p><p>${escapeHtml(exam.seoDescription ?? exam.name)}（検証済みオリジナル問題 ${questionCount}問）</p><ul>${topics}</ul><p class="muted">${escapeHtml(defaultDisclaimer(exam))}</p></div>`;

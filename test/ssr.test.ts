@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { exams, loadExam } from '../scripts/content';
 import { topicMap } from '../src/shared/content';
 import { FORBIDDEN_LEGAL_WORDS, escapeHtml, renderLlmsTxt } from '../src/shared/seo';
+import type { ExamResources } from '../src/shared/resources';
 import type { ExamConfig, ExamId, Question, Syllabus } from '../src/shared/types';
 import {
   listSitemapPaths,
@@ -26,14 +27,15 @@ const env: Env = {
   }),
   TOKEN_SHA256: '',
 };
-const urlCounts: Record<ExamId, number> = { fe: 454, ap: 453, jstqb: 365 };
+const urlCounts: Record<ExamId, number> = { fe: 455, ap: 454, jstqb: 366 };
 const questionCounts: Record<ExamId, number> = { fe: 325, ap: 324, jstqb: 272 };
 const sites = new Map<ExamId, Site>();
 
-async function loadWorker(content: SiteContent): Promise<Fetch> {
+async function loadWorker(content: SiteContent, resources?: ExamResources): Promise<Fetch> {
   vi.resetModules();
   vi.stubGlobal('__EXAM__', content.exam.exam);
   vi.stubGlobal('__CONTENT__', content);
+  vi.stubGlobal('__RESOURCES__', resources);
   for (const name of ['HTML', 'APP_JS', 'APP_CSS', 'MANIFEST', 'SOURCES']) vi.stubGlobal(`__${name}__`, name);
   return (await import('../src/worker/index')).handleRequest;
 }
@@ -58,13 +60,13 @@ const skeleton = (html: string): string[] =>
 
 beforeAll(async () => {
   for (const exam of exams) {
-    const { config, syllabus, questions } = await loadExam(exam);
+    const { config, syllabus, questions, resources } = await loadExam(exam);
     const content = {
       exam: config,
       syllabus,
       questions: questions.filter((question) => question.status === 'verified'),
     };
-    sites.set(exam, { ...content, fetch: await loadWorker(content) });
+    sites.set(exam, { ...content, fetch: await loadWorker(content, resources) });
   }
 });
 afterAll(() => {
@@ -99,7 +101,11 @@ describe.each(exams)('%s のサイトマップと公開ページ', (exam) => {
       expect(attribute(html, /property="og:title" content="([^"]*)"/)).toBe(title(html));
       expect(attribute(html, /<meta name="description" content="([^"]*)"/)).not.toBe('');
       const data = jsonLd(html);
-      expect(data['@graph'].map((item) => item['@type'])).toEqual(['BreadcrumbList', 'LearningResource']);
+      const guide = path === '/guide';
+      expect(data['@graph'].map((item) => item['@type'])).toEqual([
+        'BreadcrumbList',
+        guide ? 'Article' : 'LearningResource',
+      ]);
       expect(data['@graph'][1].url).toBe(url);
       const crumbs = data['@graph'][0].itemListElement as { position: number; item: string }[];
       expect(crumbs.map((crumb) => crumb.position)).toEqual(crumbs.map((_, index) => index + 1));
@@ -111,8 +117,11 @@ describe.each(exams)('%s のサイトマップと公開ページ', (exam) => {
       expect(html.match(/<h1/g)).toHaveLength(1);
       expect(html).toContain(escapeHtml(config.disclaimer));
       // サイト内リンクはサイトマップにあるページか、アプリへの # リンクだけ。
+      const appLink = guide
+        ? /^\/#(?:practice|mock|review|syllabus)$/
+        : /^\/#practice\?(?:question|topic)=[\w.-]+$/;
       for (const [, href] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g))
-        expect(known.has(href) || /^\/#practice\?(?:question|topic)=[\w.-]+$/.test(href), href).toBe(true);
+        expect(known.has(href) || appLink.test(href), href).toBe(true);
       expect(titles.has(title(html)), `title の重複: ${title(html)}`).toBe(false);
       titles.add(title(html));
     }
@@ -150,13 +159,17 @@ describe.each(exams)('%s のサイトマップと公開ページ', (exam) => {
   });
   it('全ページが ETag で 304、HEAD で空本文、末尾スラッシュで 308 を返す', async () => {
     const { fetch, syllabus, questions } = site(exam);
-    const pages = listSitemapPaths(syllabus, questions).slice(1);
+    const pages = listSitemapPaths(syllabus, questions, ['/guide']).slice(1);
     const tags = new Set<string>();
     for (const path of pages) {
       const head = await request(fetch, path, { method: 'HEAD' });
       const etag = head.headers.get('ETag') ?? '';
       expect([head.status, await head.text()], path).toEqual([200, '']);
-      expect(etag).toBe(`"dev-${path.startsWith('/q/') ? 'q' : 't'}-${path.split('/')[2]}"`);
+      expect(etag).toBe(
+        path === '/guide'
+          ? '"dev-guide"'
+          : `"dev-${path.startsWith('/q/') ? 'q' : 't'}-${path.split('/')[2]}"`,
+      );
       expect(head.headers.get('Cache-Control')).toBe('public, no-cache');
       tags.add(etag);
       for (const header of [etag, `W/${etag}`, '*']) {
@@ -360,6 +373,12 @@ describe('一覧と関連問題', () => {
 
     const fetch = await loadWorker(content);
     expect(await (await request(fetch, '/sitemap.xml')).text()).not.toMatch(/topics\/(?:M2|S3|L2|S4)/);
+    // resources.json のない試験では、試験ガイドを公開も案内もしない。
+    for (const path of ['/guide', '/guide/'])
+      for (const method of ['GET', 'HEAD'])
+        expect((await request(fetch, path, { method })).status, `${method} ${path}`).toBe(404);
+    for (const path of ['/sitemap.xml', '/llms.txt'])
+      expect(await (await request(fetch, path)).text()).not.toContain('/guide');
     const empty = await request(fetch, '/topics/S4');
     const html = await empty.text();
     expect(empty.status).toBe(200);

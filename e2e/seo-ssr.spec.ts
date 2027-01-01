@@ -1,57 +1,18 @@
-import type { Page } from '@playwright/test';
 import {
   answerCurrent,
   contentFor,
   expect,
+  expectContrast,
+  fitsWidth,
   openExam,
   progressFor,
   resetExam,
   screenshot,
   test,
+  watchCsp,
 } from './fixtures';
 import { baseURL, exams } from './targets';
 import { FORBIDDEN_LEGAL_WORDS, FORBIDDEN_LINK_SUBSTRINGS } from '../src/shared/seo';
-
-async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
-  await page.addInitScript(() => {
-    const violations: string[] = [];
-    Object.assign(window, { cspViolations: violations });
-    document.addEventListener('securitypolicyviolation', (event) =>
-      violations.push(`${event.violatedDirective}: ${event.blockedURI}`),
-    );
-  });
-  return () => page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations);
-}
-const fitsWidth = (page: Page): Promise<boolean> =>
-  page.evaluate(() => document.scrollingElement!.scrollWidth <= innerWidth);
-/** 表示中のリンクと、実際に重なる背景色とのコントラスト比の最小値 */
-const minLinkContrast = (page: Page, selector: string): Promise<number> =>
-  page.locator(selector).evaluateAll((elements) => {
-    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
-    const pixel = (color: string): number[] => {
-      context.clearRect(0, 0, 1, 1);
-      context.fillStyle = color;
-      context.fillRect(0, 0, 1, 1);
-      return [...context.getImageData(0, 0, 1, 1).data];
-    };
-    const luminance = ([r, g, b]: number[]): number => {
-      const [x, y, z] = [r, g, b].map((value) => {
-        const ratio = value / 255;
-        return ratio <= 0.04045 ? ratio / 12.92 : ((ratio + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * x + 0.7152 * y + 0.0722 * z;
-    };
-    return Math.min(
-      ...elements.map((element) => {
-        let parent: Element | null = element;
-        while (parent && pixel(getComputedStyle(parent).backgroundColor)[3] < 255)
-          parent = parent.parentElement;
-        const colors = [getComputedStyle(element).color, getComputedStyle(parent!).backgroundColor];
-        const [dark, light] = colors.map((color) => luminance(pixel(color))).sort((a, b) => a - b);
-        return (light + 0.05) / (dark + 0.05);
-      }),
-    );
-  });
 
 for (const exam of exams) {
   test.describe(`${exam} 公開ページと SEO`, () => {
@@ -65,6 +26,7 @@ for (const exam of exams) {
       const xml = await sitemap.text();
       const { questions } = await contentFor(request, exam);
       expect(xml).toContain(`<loc>${publicUrl}/</loc>`);
+      expect(xml).toContain(`<loc>${publicUrl}/guide</loc>`);
       for (const question of questions) {
         expect(xml).toContain(`<loc>${publicUrl}/q/${question.id}</loc>`);
         expect(xml).toContain(`<loc>${publicUrl}/topics/${question.topic}</loc>`);
@@ -73,6 +35,7 @@ for (const exam of exams) {
       const llms = await request.get(`${baseURL(exam)}/llms.txt`);
       expect(llms.headers()['content-type']).toBe('text/plain; charset=utf-8');
       expect(await llms.text()).toContain(`](${publicUrl}/)`);
+      expect(await llms.text()).toContain(`[試験ガイド](${publicUrl}/guide)`);
       expect((await request.get(`${baseURL(exam)}/icon.svg`)).status()).toBe(200);
       expect((await request.get(`${baseURL(exam)}/favicon.ico`)).status()).toBe(204);
     });
@@ -231,21 +194,40 @@ for (const exam of exams) {
       }
     });
 
-    test('暗い配色でもリンクのコントラスト比が 4.5 以上になる', async ({ page, request }, testInfo) => {
-      const { id, topic } = (await contentFor(request, exam)).questions[0];
-      await page.emulateMedia({ colorScheme: 'dark' });
-      for (const path of ['/', `/q/${id}`, `/topics/${topic}`]) {
-        await page.goto(`${baseURL(exam)}${path}`);
-        await expect(page.locator('h1')).toBeVisible();
-        const selectors =
-          path === '/'
-            ? ['.siblings a', '.source a']
-            : ['.siblings a', '.breadcrumb a', '.ssr-list a', '.btn.secondary'];
-        for (const selector of selectors)
-          expect(await minLinkContrast(page, selector), `${path} ${selector}`).toBeGreaterThanOrEqual(4.5);
-        await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(17, 24, 39)');
+    test('明暗どちらの配色でもリンクとボタンのコントラスト比が 4.5 以上になる @smoke', async ({
+      page,
+      request,
+    }, testInfo) => {
+      const content = await contentFor(request, exam);
+      const { id, topic } = content.questions[0];
+      const common = ['.siblings a', '.btn:not(.secondary, .danger)'];
+      // 各ページに実在する要素だけを挙げる。0 件なら expectContrast が失敗する。
+      const targets: [string, string[]][] = [
+        ['/', [...common, '.btn.secondary', '.source a', '.guide-link a', '.nav a[aria-current="page"]']],
+        ['/#settings', [...common, '.btn.secondary', '.btn.danger', '.panel a']],
+        [`/q/${id}`, [...common, '.btn.secondary', '.breadcrumb a', '.ssr-list a']],
+        [`/topics/${topic}`, [...common, '.breadcrumb a', '.ssr-list a']],
+        ['/guide', [...common, '.btn.secondary', '.breadcrumb a', '.guide-card h3 a']],
+      ];
+      for (const [colorScheme, background] of [
+        ['light', 'rgb(244, 246, 251)'],
+        ['dark', 'rgb(17, 24, 39)'],
+      ] as const) {
+        await page.emulateMedia({ colorScheme });
+        for (const [path, selectors] of targets) {
+          await page.goto(`${baseURL(exam)}${path}`);
+          await expect(page.locator('h1')).toBeVisible();
+          await expect(page.locator('body')).toHaveCSS('background-color', background);
+          for (const selector of selectors) await expectContrast(page, selector, `${colorScheme} ${path}`);
+          if (path.startsWith('/topics/'))
+            await screenshot(page, exam, `ssr-topic-${colorScheme}`, testInfo.project.name);
+        }
+        await page.goto(`${baseURL(exam)}/#mock`);
+        await page.locator('[data-mock]').first().click();
+        await answerCurrent(page, content, 'correct');
+        await expectContrast(page, '.palette button.answered', `${colorScheme} /#mock`);
+        await page.goto('about:blank');
       }
-      await screenshot(page, exam, 'ssr-topic-dark', testInfo.project.name);
     });
 
     test('不正トークンで接続に失敗したときだけ警告のバナーを表示する', async ({ page }) => {

@@ -1,0 +1,105 @@
+{
+  "exam": "ap",
+  "updatedAt": "2027-01-02",
+  "title": "応用情報技術者試験（AP）の試験ガイド",
+  "seoDescription": "応用情報技術者試験（AP）の試験構成、2026年度での終了と2027年秋以降に始まる高度情報技術試験の予定、科目A・科目Bの進め方をまとめた無料ガイドです。IPA の公表資料へのリンクも掲載しています。",
+  "overview": [
+    "応用情報技術者試験は、科目A（四肢択一80問・150分）と科目B（記述式11問中5問解答・150分）で構成されます。",
+    "本アプリでは、科目A の四肢択一に加えて、科目B を短い事例の選択式と記述のセルフ採点で練習できます。本試験と同等の長文問題ではありません。"
+  ],
+  "transitionNotice": {
+    "heading": "2026年度での終了と新しい試験区分",
+    "verifiedAt": "2027-01-02",
+    "summary": "現行の応用情報技術者試験と高度試験は2026年度で終了し、2027年秋以降に、再編された高度情報技術試験が始まる予定です。",
+    "points": [
+      "高度情報技術試験は、高度情報技術マネジメント試験（MG）、高度情報技術データ・AI試験（DA）、高度情報技術システム試験（SY）の3区分です。開始時期は公表時点の見込みです。",
+      "3区分とも、科目A-1 が60問・90分、科目A-2（23問）と科目B（12問）があわせて120分です。すべて多肢選択式で、全問が必須解答です。",
+      "令和7年度・令和8年度の試験の合格者などに科目A-1 の免除を適用する経過措置は、経済産業省で検討されています。",
+      "本アプリの分類は、現行シラバス Ver.7.2 の構成を参考にしています。"
+    ],
+    "references": [
+      {
+        "label": "IPA: 2027年度以降の試験制度について（2026年12月22日）",
+        "url": "https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20261222.html"
+      },
+      {
+        "label": "IPA: 新試験制度の試験要綱・シラバスについて",
+        "url": "https://www.ipa.go.jp/shiken/syllabus/henkou/2026/20260630.html"
+      },
+      {
+        "label": "経済産業省: 新たな試験区分体系などの公表（2026年12月22日）",
+        "url": "https://www.meti.go.jp/press/2026/12/20261222001.html"
+      }
+    ]
+  },
+  "roadmap": [
+    {
+      "phase": "1. 基礎を固める",
+      "goal": "科目A の全分野をひと通り解き、苦手な分野を見つけます。",
+      "recommendedAction": "分野を選んで10問ずつ解き、間違えた問題は翌日以降の復習で解き直します。",
+      "linkPath": "/#practice"
+    },
+    {
+      "phase": "2. 科目B の事例に慣れる",
+      "goal": "必須の情報セキュリティと、選択する分野の考え方を身につけます。",
+      "recommendedAction": "事例の選択式を解いた後、記述式で自分の言葉で答えを書き、採点観点と比べます。",
+      "linkPath": "/#practice"
+    },
+    {
+      "phase": "3. 時間を計って仕上げる",
+      "goal": "本番と同じ時間配分で、正答率60%を安定して超えることを目指します。",
+      "recommendedAction": "科目A の模擬試験と科目B のミニ模擬を解き、分野別の結果から復習する分野を決めます。",
+      "linkPath": "/#mock"
+    }
+  ],
+  "resources": [
+    {
+      "id": "ap-ipa-minaoshi",
+      "category": "official_reference",
+      "title": "試験制度の見直しについて",
+      "provider": "独立行政法人情報処理推進機構（IPA）",
+      "description": "2027年度以降の試験制度に関する発表の一覧です。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.ipa.go.jp/shiken/minaoshi/index.html"
+    },
+    {
+      "id": "ap-ipa-syllabus",
+      "category": "official_reference",
+      "title": "試験要綱・シラバス",
+      "provider": "独立行政法人情報処理推進機構（IPA）",
+      "description": "現行の試験要綱とシラバスの掲載ページです。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.ipa.go.jp/shiken/syllabus/gaiyou.html"
+    },
+    {
+      "id": "ap-ipa-2026-exam",
+      "category": "official_reference",
+      "title": "令和8年度後期試験について（受験申込み）",
+      "provider": "独立行政法人情報処理推進機構（IPA）",
+      "description": "2026年度後期試験の申込みと日程の案内です。",
+      "isCommercial": false,
+      "approvalStatus": "approved",
+      "officialUrl": "https://www.ipa.go.jp/shiken/2026/r08kou_exam.html"
+    },
+    {
+      "id": "ap-book-1",
+      "category": "book",
+      "title": "参考書",
+      "provider": "未定",
+      "description": "人の承認後に掲載する教材の枠です。承認されるまで公開ページには出ません。",
+      "isCommercial": true,
+      "approvalStatus": "pending_human_approval"
+    },
+    {
+      "id": "ap-course-1",
+      "category": "course",
+      "title": "講座",
+      "provider": "未定",
+      "description": "人の承認後に掲載する教材の枠です。承認されるまで公開ページには出ません。",
+      "isCommercial": true,
+      "approvalStatus": "pending_human_approval"
+    }
+  ]
+}

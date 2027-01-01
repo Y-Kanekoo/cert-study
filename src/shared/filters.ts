@@ -7,6 +7,8 @@ export type PracticeFilters = {
   wrongOnly?: boolean;
   wrongPeriod?: WrongPeriod;
   unresolvedOnly?: boolean;
+  bookmarkedOnly?: boolean;
+  bookmarkedIds?: ReadonlySet<string>;
 };
 
 const recentDays: Partial<Record<WrongPeriod, number>> = {
@@ -36,6 +38,7 @@ export function filterPracticeQuestions(
   }
   return questions.filter((question) => {
     if (filters.difficulty && question.difficulty !== filters.difficulty) return false;
+    if (filters.bookmarkedOnly && !filters.bookmarkedIds?.has(question.id)) return false;
     const history = histories.get(question.id) ?? [];
     if (filters.unansweredOnly && history.length) return false;
     if (!filters.wrongOnly) return true;

@@ -4,4 +4,6 @@
 - [ ] 本番デプロイ前に、IPA・ISTQB®・JSTQB® の商標・著作権ガイドライン原典と `content/{fe,ap,jstqb}/exam.json` の免責・商標表記（権利者名・®表記）を目視で照合する #p1 #legal
 - [ ] 本番 3 Worker をデプロイし、Google Search Console に各サイトマップを登録する #p1 #release
 - [ ] 公開 30 日後に Search Console で 2 問以下の分野ページの未インデックス率を確認し、40% 以上なら 3 問以上への拡充かサイトマップからの除外を判断する #p2 #seo
+- [ ] ASP（もしもアフィリエイト / A8.net 等）の審査・承認完了後に、content/{fe,ap,jstqb}/resources.json の pending_human_approval スロットへ承認済み affiliateUrl・approvedAt・approvedBy を登録して /guide の商用枠と PR 表示を有効化する #p2 #monetization
+- [ ] 2027年1月上旬以降に公開される IPA 新試験制度シラバス正式版（Ver.2.1.0）を確認し、fe-study の表記差分および ap-study の高度情報技術試験（MG/DA/SY）向け展開方針を判断する #p2 #content
 - [ ] 通知を使う場合だけ Discord Webhook を作成し、実行環境の DISCORD_WEBHOOK_URL に設定する（リポジトリには保存しない） #p3 #discord

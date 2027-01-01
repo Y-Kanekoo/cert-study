@@ -1,4 +1,5 @@
 import { dueQueue } from '../shared/sm2';
+import { isSafeId } from '../shared/validation';
 export { choiceLabel } from '../shared/grading';
 import type { Progress, Question, SrsState } from '../shared/types';
 
@@ -48,8 +49,6 @@ export function remainingMs(startedAt: string, minutes: number, at: number): num
   return Math.max(0, minutes * 60000 - (at - Date.parse(startedAt)));
 }
 
-const SAFE_ID = /^[A-Za-z0-9._-]{1,64}$/;
-
 export type DeepLink = { question: Question | null; hadParam: boolean };
 
 /**
@@ -66,7 +65,7 @@ export function resolveDeepLink(hash: string, search: string, questions: readonl
   ].filter((value) => value !== null);
   for (const candidate of candidates) {
     const id = candidate.trim();
-    const question = SAFE_ID.test(id) ? questions.find((item) => item.id === id) : undefined;
+    const question = isSafeId(id) ? questions.find((item) => item.id === id) : undefined;
     if (question) return { question, hadParam: true };
   }
   return { question: null, hadParam: candidates.length > 0 };

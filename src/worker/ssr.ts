@@ -11,9 +11,13 @@ type Crumb = { name: string; path: string };
 const MAX_RELATED = 5;
 
 /** サイトマップに載せるパス。中身のない 0 問のトピックは自動で除外する */
-export function listSitemapPaths(syllabus: Syllabus, questions: readonly Question[]): string[] {
+export function listSitemapPaths(
+  syllabus: Syllabus,
+  questions: readonly Question[],
+  extraPaths: readonly string[] = [],
+): string[] {
   const counts = topicQuestionCounts(questions, topicMap(syllabus));
-  const paths = ['/'];
+  const paths = ['/', ...extraPaths];
   walkSyllabus(syllabus.tree, (node) => {
     if (counts.has(node.id)) paths.push(`/topics/${node.id}`);
   });
@@ -67,14 +71,27 @@ function questionList(questions: readonly Question[]): string {
 const topicCrumbs = (nodes: readonly SyllabusNode[]): Crumb[] =>
   nodes.map((node) => ({ name: node.title, path: `/topics/${node.id}` }));
 
-function renderPage(
+const learningResource = (
+  exam: ExamConfig,
+  resource: Record<string, unknown>,
+  url: string,
+): Record<string, unknown> => ({
+  '@type': 'LearningResource',
+  ...resource,
+  inLanguage: 'ja',
+  isAccessibleForFree: true,
+  educationalLevel: exam.name,
+  url,
+});
+/** 公開ページの共通シェル。entity は JSON-LD でパンくずの次に載せる、ページの主題 */
+export function renderSsrPage(
   exam: ExamConfig,
   origin: string,
   page: {
     title: string;
     description: string;
     crumbs: Crumb[];
-    resource: Record<string, unknown>;
+    entity: Record<string, unknown>;
     body: string;
     noindex?: boolean;
   },
@@ -95,14 +112,7 @@ function renderPage(
           item: `${origin}${crumb.path}`,
         })),
       },
-      {
-        '@type': 'LearningResource',
-        ...page.resource,
-        inLanguage: 'ja',
-        isAccessibleForFree: true,
-        educationalLevel: exam.name,
-        url,
-      },
+      page.entity,
     ],
   });
   const breadcrumb = crumbs
@@ -181,17 +191,21 @@ export function renderQuestionPage(
     ? `<ul class="tags" aria-label="キーワード">${keywords.map((keyword) => `<li>${escapeHtml(keyword)}</li>`).join('')}</ul>`
     : '';
   const body = `<article class="panel">${badges([exam.shortName, ...questionBadges(question), question.id])}<h1>${escapeHtml(leafTitle)}（${escapeHtml(question.id)}）</h1><p class="question">${escapeHtml(question.question)}</p>${question.code ? `<pre class="code">${escapeHtml(question.code)}</pre>` : ''}${renderChoices(question)}${renderAnswer(question)}${tags}</article><div class="actions"><a class="btn" href="/#practice?question=${encodeURIComponent(question.id)}">この問題をアプリで解く（履歴・SM-2復習に記録）</a><a class="btn secondary" href="/#practice?topic=${encodeURIComponent(question.topic)}">同じ分野をアプリで練習する</a><a class="btn secondary" href="/topics/${escapeHtml(question.topic)}">このトピックの問題一覧</a></div>${related.length ? `<section class="panel"><h2>関連問題</h2>${questionList(related)}</section>` : ''}`;
-  return renderPage(exam, origin, {
+  return renderSsrPage(exam, origin, {
     title: `${truncateText(question.question, 42)} | ${leafTitle} | ${exam.appTitle}`,
     description: `【${exam.shortName}・${leafTitle}】${truncateText(question.question, 96)} 正解と詳しい解説つきオリジナル問題。`,
     crumbs: [...topicCrumbs(pathNodes), { name: question.id, path: `/q/${question.id}` }],
-    resource: {
-      name: `${exam.shortName} 問題 ${question.id}（${leafTitle}）`,
-      description: truncateText(question.question, 140),
-      learningResourceType: 'Practice problem',
-      about: { '@type': 'Thing', name: formatTopicLabel(question.topic, topics) },
-      ...(keywords.length ? { keywords } : {}),
-    },
+    entity: learningResource(
+      exam,
+      {
+        name: `${exam.shortName} 問題 ${question.id}（${leafTitle}）`,
+        description: truncateText(question.question, 140),
+        learningResourceType: 'Practice problem',
+        about: { '@type': 'Thing', name: formatTopicLabel(question.topic, topics) },
+        ...(keywords.length ? { keywords } : {}),
+      },
+      `${origin}/q/${question.id}`,
+    ),
     body,
   });
 }
@@ -218,26 +232,30 @@ export function renderTopicPage(
     })
     .join('');
   const body = `<section class="panel"><h1>${escapeHtml(node.title)}</h1>${badges([level, `${questions.length}問`, ...(node.k ? [`K${node.k}`] : [])])}${questions.length ? `<div class="actions"><a class="btn" href="/#practice?topic=${encodeURIComponent(node.id)}">この分野をアプリで練習する</a></div>` : '<p>この分野の問題は準備中です。</p>'}</section>${children ? `<section class="panel"><h2>下位の分野</h2><ul class="ssr-list">${children}</ul></section>` : ''}${questions.length ? `<section class="panel"><h2>収録問題</h2>${questionList(questions)}</section>` : ''}`;
-  return renderPage(exam, origin, {
+  return renderSsrPage(exam, origin, {
     title: `${node.title}（${level}）の問題一覧（${questions.length}問） | ${exam.appTitle}`,
     description,
     crumbs: topicCrumbs(pathNodes),
-    resource: {
-      name: `${node.title}（${level}）の問題一覧`,
-      description,
-      learningResourceType: 'Study guide',
-      about: { '@type': 'Thing', name: topicPath },
-      mainEntity: {
-        '@type': 'ItemList',
-        numberOfItems: questions.length,
-        itemListElement: questions.map((question, index) => ({
-          '@type': 'ListItem',
-          position: index + 1,
-          url: `${origin}/q/${question.id}`,
-          name: truncateText(question.question, 60),
-        })),
+    entity: learningResource(
+      exam,
+      {
+        name: `${node.title}（${level}）の問題一覧`,
+        description,
+        learningResourceType: 'Study guide',
+        about: { '@type': 'Thing', name: topicPath },
+        mainEntity: {
+          '@type': 'ItemList',
+          numberOfItems: questions.length,
+          itemListElement: questions.map((question, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            url: `${origin}/q/${question.id}`,
+            name: truncateText(question.question, 60),
+          })),
+        },
       },
-    },
+      `${origin}/topics/${node.id}`,
+    ),
     body,
     noindex: !questions.length,
   });
