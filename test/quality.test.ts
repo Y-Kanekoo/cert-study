@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectAnswerClues } from '../scripts/quality';
+import { detectAnswerClues, detectDuplicateChoiceNotes } from '../scripts/quality';
 import type { Question } from '../src/shared/types';
 
 function question(overrides: Partial<Question> = {}): Question {
@@ -160,5 +160,17 @@ describe('正答の手掛かりの警告', () => {
     ]) {
       expect(detectAnswerClues([question(overrides)])).toEqual([]);
     }
+  });
+});
+
+describe('正誤理由の重複の警告', () => {
+  it('同じ問題の中で理由が重複したときだけ、問題を特定して警告する', () => {
+    const notes = ['甲の理由', '乙の理由', '丙の理由', '丁の理由'];
+    expect(detectDuplicateChoiceNotes([question({ choiceNotes: notes }), question()])).toEqual([]);
+    const warnings = detectDuplicateChoiceNotes([
+      question({ choiceNotes: ['甲の理由', '理由１', '理由 1', '丁の理由'] }),
+    ]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('jstqb: jstqb-clue-001:');
   });
 });
