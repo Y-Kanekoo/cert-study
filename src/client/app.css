@@ -7,6 +7,7 @@
     sans-serif;
   color-scheme: light dark;
   --brand: #1e6fd9;
+  --link: var(--brand);
   --bg: #f4f6fb;
   --surface: #fff;
   --text: #172235;
@@ -37,7 +38,7 @@ button:disabled {
   cursor: not-allowed;
 }
 a {
-  color: var(--brand);
+  color: var(--link);
 }
 .shell {
   max-width: 1100px;
@@ -145,8 +146,8 @@ a.btn {
 }
 .btn.secondary {
   background: transparent;
-  color: var(--brand);
-  border: 1px solid var(--brand);
+  color: var(--link);
+  border: 1px solid var(--link);
 }
 .btn.danger {
   background: var(--bad);
@@ -400,6 +401,8 @@ svg {
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    /* 濃い背景では各試験のブランド色の文字が読めないため、白を混ぜて 4.5:1 以上にする */
+    --link: color-mix(in srgb, var(--brand) 45%, #fff);
     --bg: #111827;
     --surface: #1d293b;
     --text: #eef3fa;
