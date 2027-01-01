@@ -56,7 +56,10 @@ export function renderIndexHtml(
   config: ExamConfig,
   syllabus: Syllabus,
   questionCount: number,
-  { guideMode = 'none' }: { guideMode?: GuideMode } = {},
+  {
+    guideMode = 'none',
+    linkedTopicIds,
+  }: { guideMode?: GuideMode; linkedTopicIds?: ReadonlySet<string> } = {},
 ): string {
   const origin = siteOrigin(config);
   const values: Record<string, string> = {
@@ -67,7 +70,7 @@ export function renderIndexHtml(
     CANONICAL: escapeHtml(`${origin}/`),
     JSON_LD: safeJsonLd(buildHomeJsonLd(config, origin)),
     GUIDE_LINK: guideMode,
-    INITIAL_HTML: renderHomeBootFallback(config, syllabus, questionCount, true),
+    INITIAL_HTML: renderHomeBootFallback(config, syllabus, questionCount, true, linkedTopicIds),
   };
   // 1 回の走査と関数置換により、値に含まれる「$&」や別の目印が再展開されるのを防ぐ。
   return template.replace(/__([A-Z_]+)__/g, (placeholder: string, key: string) => {
@@ -106,6 +109,7 @@ export async function buildWorker(
     __HTML__: JSON.stringify(
       renderIndexHtml(assets.html, config, syllabus, verified.length, {
         guideMode: guideModeOf(bundledResources),
+        linkedTopicIds: topicIds,
       }),
     ),
     __APP_JS__: JSON.stringify(assets.appJs),

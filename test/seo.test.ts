@@ -494,6 +494,19 @@ describe('SEO の純関数', () => {
     expect(jsonLd).not.toMatch(/[<>&\u2028\u2029]/);
     expect((JSON.parse(jsonLd) as { name: string }).name).toBe(attack);
   });
+  it('起動前の HTML では 0 問の分野にリンクを張らない', async () => {
+    const { config, syllabus, questions } = app('fe');
+    const [first, second] = syllabus.tree;
+    const question = questions.find((item) => topicMap(syllabus).get(item.topic)?.[0].id === first.id)!;
+    const { code } = await buildWorker({ config, syllabus, questions: [question] }, assets);
+    const html = await (await (await load(code))(new Request('https://study.example/'), env)).text();
+    expect(html).toContain(`<li><a href="/topics/${first.id}">${escapeHtml(first.title)}</a></li>`);
+    expect(html).toContain(`<li>${escapeHtml(second.title)}</li>`);
+    expect(html.match(/href="\/topics\//g)).toHaveLength(1);
+    // 省略時はこれまでどおり全分野にリンクを張る。
+    const all = renderHomeBootFallback(config, syllabus, 1, true);
+    expect(all.match(/href="\/topics\//g)).toHaveLength(syllabus.tree.length);
+  });
   it('未定義の目印を含むテンプレートを拒否する', () => {
     const { config, syllabus } = app('fe');
     expect(() => renderIndexHtml('<p>__UNKNOWN__</p>', config, syllabus, 1)).toThrow('__UNKNOWN__');
