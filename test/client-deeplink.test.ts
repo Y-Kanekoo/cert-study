@@ -279,6 +279,141 @@ describe('外部リンクからの起動', () => {
   });
 });
 
+describe('合格プランナーからの起動', () => {
+  const deck = '#practice?section=AB&topics=ap-L1&count=10&src=plan';
+  const session = (value: string | null | Error): void =>
+    void vi.stubGlobal('sessionStorage', {
+      getItem: () => {
+        if (value instanceof Error) throw value;
+        return value;
+      },
+    });
+  const counter = (tab: Tab): string => /<span>(\d+ \/ \d+)<\/span>/.exec(tab.html)?.[1] ?? '';
+  async function solve(tab: Tab): Promise<void> {
+    for (let index = 1; index <= 10; index++) {
+      expect(counter(tab)).toBe(`${index} / 10`);
+      const before = tab.attempts.length;
+      if (tab.html.includes('id="self-reveal"')) {
+        tab.click('#self-reveal');
+        tab.click('data-score=1');
+      } else tab.click(`data-choice=${tab.choices[0]}`);
+      await vi.waitFor(() => expect(tab.attempts).toHaveLength(before + 1));
+      tab.click('#next');
+    }
+    await vi.waitFor(() => expect(tab.html).toContain('<h2>結果</h2>'));
+  }
+  const backLink = (tab: Tab): string | undefined =>
+    /<a class="btn secondary" href="([^"]*)">合格プランナーに戻る<\/a>/.exec(tab.html)?.[1];
+
+  it('10問を始めて URL から指定を消し、再読み込みでは始め直さない', async () => {
+    const tab = await new Tab('ap', `/${deck}`).load();
+    expect(counter(tab)).toBe('1 / 10');
+    expect(tab.replaced).toEqual(['/#practice']);
+    await tab.load();
+    expect(tab.html).toContain('id="practice-form"');
+    expect(tab.attempts).toHaveLength(0);
+  });
+  it('既存の question= を優先し、無効な utm_content には邪魔されない', async () => {
+    const single = await new Tab('ap', `/${deck}&question=ap-a-0025`).load();
+    showsQuestion(single, question('ap', 'ap-a-0025'));
+    for (const search of ['/?utm_content=%3Cscript%3E', utm('ap-a-9999'), utm('ap-a-0025')]) {
+      const tab = await new Tab('ap', `${search}${deck}`).load();
+      expect(counter(tab), search).toBe('1 / 10');
+      expect(tab.path).toBe('/#practice');
+    }
+  });
+  it('hashchange では src=plan だけを処理し、ほかの移動は従来どおり描画する', async () => {
+    const tab = await new Tab('ap', '/').load();
+    showsHome(tab);
+    tab.go(deck);
+    expect(counter(tab)).toBe('1 / 10');
+    tab.go('#settings');
+    expect(tab.html).toContain('<h2>設定</h2>');
+    for (const hash of [
+      '#practice?question=ap-a-0025',
+      '#practice?section=C&src=plan',
+      '#practice?section=A&count=10',
+    ]) {
+      tab.go(hash);
+      expect(tab.html, hash).toContain('id="practice-form"');
+      expect(tab.path).toBe(`/${hash}`);
+    }
+  });
+  it('模擬試験の途中で始めたら、残り時間の計測を 1 回だけ止める', async () => {
+    const start = vi.fn(() => 77);
+    const stop = vi.fn();
+    vi.stubGlobal('setInterval', start);
+    const tab = await new Tab('ap', '/#mock').load();
+    vi.stubGlobal('clearInterval', stop);
+    tab.click('data-mock=ap-A-mini');
+    expect(tab.html).toContain('id="timer"');
+    tab.go(deck);
+    expect(counter(tab)).toBe('1 / 10');
+    expect(tab.html).not.toContain('id="timer"');
+    expect(stop.mock.calls).toEqual([[77]]);
+    tab.go('#home');
+    showsHome(tab);
+    expect([start.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1]);
+    expect(tab.attempts).toHaveLength(0);
+  });
+  it('解き切ると計画の演習として記録し、別の10問と戻り先を示す', async () => {
+    const tab = await new Tab('ap', `/${deck}`).load();
+    session('exam=a&date=2027-02-15&min=30&lvl=final&weak=l1&utm_source=x');
+    await solve(tab);
+    const saved = JSON.parse(tab.storage.get('cert-study:ap:progress')!) as Progress;
+    expect(saved.sessions).toHaveLength(1);
+    expect(saved.sessions[0].detail).toEqual({
+      mode: 'practice',
+      source: 'plan',
+      answeredAll: true,
+      questionIds: saved.attempts.map(({ questionId }) => questionId),
+      flaggedIds: [],
+    });
+    expect(backLink(tab)).toMatch(/^\/plan\?exam=a&amp;date=[\d-]+&amp;min=30&amp;lvl=final&amp;weak=l1$/);
+    expect(tab.html).not.toContain('id="continue-topic"');
+    tab.click('#next-deck');
+    expect(counter(tab)).toBe('1 / 10');
+    await solve(tab);
+    const ids = tab.attempts.map(({ questionId }) => questionId);
+    expect(new Set(ids).size).toBe(20);
+  });
+  it.each<[string, string | null | Error, RegExp]>([
+    ['保存なし', null, /^\/plan$/],
+    ['参照の拒否', new Error('拒否'), /^\/plan$/],
+    [
+      '危険な値',
+      '"><img src=x onerror=alert(1)>&weak=javascript:alert(1)&exam=__proto__',
+      /^\/plan\?exam=(?:both|b)&amp;date=[\d-]+&amp;min=45&amp;lvl=mid$/,
+    ],
+  ])('sessionStorage が%sでも安全な戻り先にする', async (_, value, expected) => {
+    const tab = await new Tab('ap', `/${deck}`).load();
+    session(value);
+    await solve(tab);
+    expect(backLink(tab)).toMatch(expected);
+    expect(tab.html).not.toContain('<img');
+  });
+  it('応用情報のホームと設定にだけ導線を出し、ほかの試験では指定を無視する', async () => {
+    const link = '<a href="/plan">合格プランナー</a>';
+    for (const exam of exams)
+      for (const path of ['/', '/#settings']) {
+        const tab = await new Tab(exam, path).load();
+        expect(tab.html.includes(link), `${exam} ${path}`).toBe(exam === 'ap');
+        if (exam !== 'ap') expect(tab.html).not.toMatch(/プランナー|\/plan/);
+      }
+    for (const exam of ['fe', 'jstqb'] as const) {
+      const tab = await new Tab(exam, '/#practice?section=A&count=10&src=plan').load();
+      expect(tab.html).toContain('id="practice-form"');
+      expect(tab.replaced).toEqual([]);
+    }
+  });
+  it('問題が 0 問なら、例外も警告も出さず練習の画面を出す', async () => {
+    const tab = await new Tab('ap', `/${deck}`, []).load();
+    expect(tab.text).toBe('');
+    expect(tab.html).toContain('id="practice-form"');
+    expect(tab.alert).not.toHaveBeenCalled();
+  });
+});
+
 describe('結果画面の続きの導線', () => {
   const bank = (rest: number): Question[] =>
     Array.from({ length: rest + 1 }, (_, index) => ({
