@@ -9,19 +9,19 @@ content/<exam>/syllabus.json   シラバスツリー（大分類→中分類→�
 content/<exam>/exam.json       試験メタ情報・模擬試験の構成
 content/<exam>/questions/*.json 問題バンク（schema: content/schema/question.schema.json）
 src/shared/                    型・SM-2・採点・模擬試験の抽出・SEO と法務表記の生成（純関数、テスト対象）
-src/worker/                    Worker（API ルーティング、認証、D1 アクセス、HTML 配信）。公開ページの描画は ssr.ts
-src/client/                    フロントエンド（依存なしの TypeScript SPA、esbuild でバンドル）
+src/worker/                    Worker（API ルーティング、認証、D1 アクセス、HTML 配信）。公開ページの描画は ssr.ts・guide.ts・plan.ts
+src/client/                    フロントエンド（依存なしの TypeScript SPA、esbuild でバンドル）。plan.ts は応用情報の /plan だけで読み込む別のスクリプト
 scripts/validate-content.ts    コンテンツ検証（スキーマ・ID 重複・topic 存在・答え範囲・exam.json の公開 URL と法務表記など）
 scripts/stats.ts               検証済み・全件の収録状況を集計
 scripts/build-worker.ts        クライアント JS/CSS/HTML と verified 問題を埋め込んだ Worker を生成（ファイルへは書かない）
-scripts/og-card.ts             試験別の OGP カード（1200×630 の PNG）を画素から描く。ビルド時だけ動き、生成コードは Worker に入れない
+scripts/og-card.ts             試験別の OGP カードと合格プランナーのカード（1200×630 の PNG）を画素から描く。ビルド時だけ動き、生成コードは Worker に入れない
 scripts/build.ts               生成結果を dist/<exam>/worker.js に書き出す
 migrations/                    D1 マイグレーション
 wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 ```
 
 - 1 Worker = 1 試験。ビルド時に試験を固定（esbuild define `__EXAM__`）し、その試験のコンテンツだけを同梱する。
-- 静的アセットは Worker に文字列として埋め込む（単一モジュールで API 経由アップロードもできるようにするため）。OGP カードは base64 で埋め込み、起動時に一度だけ復号する。
+- 静的アセットは Worker に文字列として埋め込む（単一モジュールで API 経由アップロードもできるようにするため）。OGP カードは base64 で埋め込み、起動時に一度だけ復号する。`/plan` の描画処理・スクリプト・カードは応用情報の Worker にだけ入る。
 - D1 は1つ（`cert-study`）を3 Worker で共有し、全テーブルに `exam` 列を持たせる。
 
 ## 2. 認証（シングルユーザー・無料）
@@ -39,10 +39,12 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 | GET / HEAD | `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md` | なし | 埋め込みアセット |
 | GET / HEAD | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | なし | クローラ向け情報とアイコン |
 | GET / HEAD | `/og-card.png` | なし | OGP カード。パスは `src/shared/seo.ts` の `OG_IMAGE` だけで定義する |
+| GET / HEAD | `/plan` | なし | 合格プランナー（SSR、応用情報だけ）。公表日程・既定の計画・今日の10問。クエリは応答に影響しない |
+| GET / HEAD | `/plan.js`, `/plan-og-card.png` | なし | 合格プランナーのスクリプトと OGP カード（応用情報だけ）。カードのパスは `PLAN_OG_IMAGE` で定義する |
 | GET / HEAD | `/q/:id` | なし | 問題ページ（SSR）。問題・選択肢・解説・関連問題 |
 | GET / HEAD | `/topics/:id` | なし | 分野ページ（SSR）。下位の分野と収録問題の一覧 |
-| GET / HEAD | `/guide` | なし | 試験ガイド（SSR）。試験概要・制度の移行・進め方・参考情報。`resources.json` がない試験では 404 |
-| GET / HEAD | `/q/:id/`, `/topics/:id/`, `/guide/` | なし | 実在するページだけ 308 で末尾スラッシュなしへ転送。それ以外は 404 |
+| GET / HEAD | `/guide` | なし | 試験ガイド（SSR）。試験概要・制度の移行・進め方・参考情報。応用情報は公表日程と現在の状態も載せる。`resources.json` がない試験では 404 |
+| GET / HEAD | `/q/:id/`, `/topics/:id/`, `/guide/`, `/plan/` | なし | 実在するページだけ 308 で末尾スラッシュなしへ転送。それ以外は 404 |
 | GET / HEAD | `/index.html` | なし | 301 で `/` へ転送 |
 | GET / HEAD | `/favicon.ico` | なし | 204（アイコンは `/icon.svg`） |
 | GET / HEAD | 上記以外の非 API パス | なし | 404 の HTML（`noindex`） |
@@ -61,9 +63,9 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 ### 公開ページ（SSR）と外部リンク
 
 - `/q/:id` と `/topics/:id` は Worker に埋め込んだ問題だけで描画し、D1 を使わない。JavaScript なしで読め、解答は `details` で開く。
-- サイトマップと `llms.txt` には、トップ・試験ガイド・1 問以上ある分野・全問題を載せる。0 問の分野は両方から除外し、ページには `noindex, follow` を付ける。
-- 構造化データは `BreadcrumbList` と `LearningResource`（試験ガイドは `Article`）だけにする。問題文・選択肢・解説は必ず `escapeHtml` / `safeJsonLd` を通す。
-- アプリは起動時に `/#practice?question=<id>`（公開ページ）、`/?q=<id>`（外部リンク）、`/?utm_content=<id>`（X の投稿）の順に調べ、該当する 1 問を元の選択肢の順序で始める。指定は `history.replaceState` で URL から消し、再読み込みによる再出題と履歴の重複を防ぐ。無効な ID は `/` に戻す。
+- サイトマップと `llms.txt` には、トップ・試験ガイド・合格プランナー（応用情報だけ）・1 問以上ある分野・全問題を載せる。0 問の分野は両方から除外し、ページには `noindex, follow` を付ける。
+- 構造化データは `BreadcrumbList` と `LearningResource`（試験ガイドは `Article`、合格プランナーは `WebApplication`）だけにする。問題文・選択肢・解説は必ず `escapeHtml` / `safeJsonLd` を通す。
+- アプリは起動時に `/#practice?question=<id>`（公開ページ）、`/#practice?section=…&src=plan`（合格プランナー、応用情報だけ）、`/?q=<id>`（外部リンク）、`/?utm_content=<id>`（X の投稿）の順に調べる。合格プランナーの指定なら 10 問を、それ以外は該当する 1 問を元の選択肢の順序で始める。指定は `history.replaceState` で URL から消し、再読み込みによる再出題と履歴の重複を防ぐ。無効な ID は `/` に戻す。
 - 公開ページからアプリへのリンクは `#` 形式だけを使う。`/?q=` は同じ内容の URL を増やすため、公開ページとサイトマップには載せない。
 
 ### 試験ガイドと参考教材
@@ -78,6 +80,17 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 - 承認済みの商用枠が 1 件以上あるときだけ、`h1` の直下の広告表示・「参考教材」の欄・`PR` の印を出し、リンクに `rel="sponsored"` を付ける。アプリからのリンク名も「試験ガイド」から「試験ガイド・参考教材」に変わる。
 - アプリは HTML の `data-guide` 属性で導線の有無を判断する。`/api/content` には含めない。
 
+### 合格プランナー（応用情報だけ）
+
+`/plan` は、残り日数・1 日の勉強時間・到達度・苦手分野から、やらないこと・今日の10問・進め方を示す。公開するかどうかは `hasPlanner(content.exam.exam)` だけで決める。
+
+- **日程**: `src/shared/ap-schedule.ts` が、申込受付・科目A・科目B を期間の重なる独立した 3 状態で持つ。現在時刻は引数だけで受け取り、リクエストや環境変数からは変えられない。同じ日程を `content/ap/resources.json` の `examSchedule` にも書き、単体テストで一致を確かめる。日程が変わったら両方を直す。
+- **計算と配分**: `src/shared/planner.ts` の純関数を、SSR・`/plan.js`・アプリが共用する。`planDeckSpec` が 10 問の枠を決め、画面の内訳と実際の出題を同じ結果から作る。比率と収録数はビルド時に問題データから数える。比率は本アプリの模擬試験の構成で、本試験の比率ではない。
+- **守る条件**: 科目B を含む 10 問には情報セキュリティを必ず 1 問以上入れる。技術要素（情報セキュリティを含む）は「やらないこと」に出さない。記述のセルフ採点は科目B だけで 2 問、両方で 1 問に固定する。
+- **表示**: `src/shared/plan-view.ts` の同じ木構造を、SSR は文字列に、ブラウザは DOM にする。URL と `sessionStorage` の値は必ず `parsePlannerQuery` を通し、`innerHTML` には渡さない。JavaScript がなくても、既定の計画と日程を読める。
+- **共有 URL**: 許可した 6 項目（`exam`・`date`・`bdate`・`min`・`lvl`・`weak`）だけで作り直す。計測用のクエリは残さない。
+- **アプリ側**: `src=plan` の指定は `hashchange` でも処理する（ほかの指定は従来どおり画面を切り替えるだけ）。10 問と大分類に固定し、`count` などほかの値は使わない。解き終えた記録の `detail` に `source: 'plan'` と `answeredAll` を加える。
+
 ### 公開 URL と HTTPS
 
 - canonical・`og:url`・JSON-LD・サイトマップの URL は `exam.json` の `publicUrl` だけから作る。リクエストのホストは使わない。`publicUrl` は `npm run validate` で検証する。
@@ -87,20 +100,20 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 | 対象 | `Cache-Control` | 備考 |
 | --- | --- | --- |
-| `/`, `/guide`, `/q/:id`, `/topics/:id`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
-| `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg`, `/og-card.png` | `public, max-age=3600` | `ETag` が一致すれば 304 |
+| `/`, `/guide`, `/plan`, `/q/:id`, `/topics/:id`, `/app.js`, `/app.css`, `/plan.js`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
+| `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg`, `/og-card.png`, `/plan-og-card.png` | `public, max-age=3600` | `ETag` が一致すれば 304 |
 | `/index.html`・末尾スラッシュの 308 / `/favicon.ico` | `public, max-age=3600` / `public, max-age=86400` | `ETag` なし |
 | 上記以外（ヘルス・認証・進捗・書き込み・エラー・HTTPS 転送） | `no-store` | `ETag` なし。認証を通る API は 401 / 503 を含めて `Vary: Authorization` を付ける |
 
 - `/api/content` と `/sources.md` には `X-Robots-Tag: noindex` を付ける。
-- `ETag` はビルドハッシュと資源名から作る。ビルドハッシュは Worker を仮のハッシュで一度バンドルした出力の SHA-256 で、問題・画面・Worker のどれを変えても変わる。
+- `ETag` はビルドハッシュと資源名から作る。応用情報の `/guide` と `/plan` は時刻で内容が変わるため、日本時間の日付と申込状態も加える（例: `"<ハッシュ>-plan-2027-01-27-open"`）。ほかの試験の `/guide` には加えない。ビルドハッシュは Worker を仮のハッシュで一度バンドルした出力の SHA-256 で、問題・画面・Worker のどれを変えても変わる。
 
 ### 画面とリンクの制約
 
 - 文字と背景のコントラスト比は、明暗どちらの配色でも 4.5:1 以上にする。白文字の背景は `--brand-fill`・`--danger-fill`、リンクは `--link` を使い、`themeColor` を直接使わない。E2E は各ページの対象要素が 1 件以上あることも確かめる。
 - アプリ画面で、ナビの外に新しく置くリンクの名前には、ナビの項目名と「学習」「模擬」「進捗」を含めない（E2E の部分一致ロケーターと衝突するため）。ホームの出典リンクは原典名に「シラバス」を含む既存の例外で、E2E はナビ内に絞って操作する。姉妹アプリ名は `npm run validate` で検証する。
 - `exam.json` の SEO・法務項目には、試験実施団体との関係を誤認させる語（`src/shared/seo.ts` の `FORBIDDEN_LEGAL_WORDS`）を使わない。OGP カードの英字も同じ方針とし、色面には `/icon.svg` と同じ略号だけを描く。団体名は、無関係であることを示す小さな文にだけ書く。
-- CSP を緩めないため、インラインの `style` と実行可能な `script` は使わない。
+- CSP を緩めないため、インラインの `style` と実行可能な `script` は使わない。合格プランナーだけは、同じ Origin の `/plan.js` を読み込む。
 
 ## 4. D1 スキーマ
 
@@ -137,7 +150,7 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 ## 6. 画面（日本語・モバイルファースト）
 
-ホーム（今日の復習数、定着率、連続学習日数、各モードへのボタン） / シラバス（ツリー、各ノードの問題数と正答率、そこから練習開始） / 練習（トピック・難易度・未回答のみ等で絞り込み、1問ずつ即時解説） / 復習（SRS 期限到来分） / 定着チェック / 模擬試験（タイマー・見直しフラグ・結果） / 分析（弱点・分野別グラフ・スコア推移） / 設定（トークン、定着チェック間隔、データ書き出し/リセット、出典とバージョン）。
+ホーム（今日の復習数、定着率、連続学習日数、各モードへのボタン） / シラバス（ツリー、各ノードの問題数と正答率、そこから練習開始） / 練習（トピック・難易度・未回答のみ等で絞り込み、1問ずつ即時解説） / 復習（SRS 期限到来分） / 定着チェック / 模擬試験（タイマー・見直しフラグ・結果） / 分析（弱点・分野別グラフ・スコア推移） / 設定（トークン、定着チェック間隔、データ書き出し/リセット、出典とバージョン）。応用情報だけは、ホームと設定に合格プランナー（`/plan`）へのリンクを置く。
 
 ## 7. 制約・方針
 

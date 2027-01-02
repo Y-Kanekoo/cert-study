@@ -28,6 +28,7 @@
 - タイマー・見直しフラグ付き模擬試験、分野別結果、合否目安
 - 弱点分析、分野別正答率、スコア推移、定着率
 - 試験の概要・制度の移行・進め方をまとめた試験ガイド（`/guide`）
+- 残り日数と苦手分野から学習計画と今日の10問を作る合格プランナー（`/plan`、応用情報だけ）
 - D1 保存またはローカル保存、履歴の取り込み・書き出し・リセット、書き出した JSON の端末への復元
 
 ## ローカル開発
@@ -48,7 +49,7 @@ npx wrangler dev --env fe --local
 
 ## E2E テスト
 
-Playwright で FE・AP・JSTQB の画面と API を検証します。`npm run e2e` は 3 試験の Worker をビルドし、`e2e/server.ts` のメモリ内 D1 サーバーを起動して Chromium のデスクトップ・モバイルと WebKit のモバイルで実行します。WebKit は `@smoke` テストのみです。結果は `e2e-results/report`、`e2e-results/results.json`、主要画面の画像は `e2e-results/screenshots/local` に保存されます。失敗時の画面画像も結果に含まれます。
+Playwright で FE・AP・JSTQB の画面と API を検証します。`npm run e2e` は 3 試験の Worker をビルドし、`e2e/server.ts` のメモリ内 D1 サーバーを起動して Chromium のデスクトップ・モバイルと WebKit のモバイルで実行します。WebKit は `@smoke` テストのみです。日程に左右される画面は、`e2e/plan-server.ts` が時刻を固定したサーバーを空きポートで立てて確かめます（`E2E_FIXED_NOW` と `E2E_PORT` はこのテストサーバーだけの設定です）。結果は `e2e-results/report`、`e2e-results/results.json`、主要画面の画像は `e2e-results/screenshots/local` に保存されます。失敗時の画面画像も結果に含まれます。
 
 ```sh
 npm run e2e
