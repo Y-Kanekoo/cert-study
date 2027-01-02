@@ -14,13 +14,14 @@ src/client/                    フロントエンド（依存なしの TypeScrip
 scripts/validate-content.ts    コンテンツ検証（スキーマ・ID 重複・topic 存在・答え範囲・exam.json の公開 URL と法務表記など）
 scripts/stats.ts               検証済み・全件の収録状況を集計
 scripts/build-worker.ts        クライアント JS/CSS/HTML と verified 問題を埋め込んだ Worker を生成（ファイルへは書かない）
+scripts/og-card.ts             試験別の OGP カード（1200×630 の PNG）を画素から描く。ビルド時だけ動き、生成コードは Worker に入れない
 scripts/build.ts               生成結果を dist/<exam>/worker.js に書き出す
 migrations/                    D1 マイグレーション
 wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 ```
 
 - 1 Worker = 1 試験。ビルド時に試験を固定（esbuild define `__EXAM__`）し、その試験のコンテンツだけを同梱する。
-- 静的アセットは Worker に文字列として埋め込む（単一モジュールで API 経由アップロードもできるようにするため）。
+- 静的アセットは Worker に文字列として埋め込む（単一モジュールで API 経由アップロードもできるようにするため）。OGP カードは base64 で埋め込み、起動時に一度だけ復号する。
 - D1 は1つ（`cert-study`）を3 Worker で共有し、全テーブルに `exam` 列を持たせる。
 
 ## 2. 認証（シングルユーザー・無料）
@@ -37,6 +38,7 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 | GET / HEAD | `/` | なし | SPA の HTML（メタ情報・JSON-LD・起動前の初期 HTML を含む） |
 | GET / HEAD | `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md` | なし | 埋め込みアセット |
 | GET / HEAD | `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | なし | クローラ向け情報とアイコン |
+| GET / HEAD | `/og-card.png` | なし | OGP カード。パスは `src/shared/seo.ts` の `OG_IMAGE` だけで定義する |
 | GET / HEAD | `/q/:id` | なし | 問題ページ（SSR）。問題・選択肢・解説・関連問題 |
 | GET / HEAD | `/topics/:id` | なし | 分野ページ（SSR）。下位の分野と収録問題の一覧 |
 | GET / HEAD | `/guide` | なし | 試験ガイド（SSR）。試験概要・制度の移行・進め方・参考情報。`resources.json` がない試験では 404 |
@@ -86,7 +88,7 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 | 対象 | `Cache-Control` | 備考 |
 | --- | --- | --- |
 | `/`, `/guide`, `/q/:id`, `/topics/:id`, `/app.js`, `/app.css`, `/manifest.webmanifest`, `/sources.md`, `/api/content` | `public, no-cache` | `ETag` が一致すれば 304。版なし URL なので毎回再検証し、問題・画面・採点の版ずれを防ぐ |
-| `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg` | `public, max-age=3600` | `ETag` が一致すれば 304 |
+| `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/icon.svg`, `/og-card.png` | `public, max-age=3600` | `ETag` が一致すれば 304 |
 | `/index.html`・末尾スラッシュの 308 / `/favicon.ico` | `public, max-age=3600` / `public, max-age=86400` | `ETag` なし |
 | 上記以外（ヘルス・認証・進捗・書き込み・エラー・HTTPS 転送） | `no-store` | `ETag` なし。認証を通る API は 401 / 503 を含めて `Vary: Authorization` を付ける |
 
@@ -97,7 +99,7 @@ wrangler.toml                  env.fe / env.ap / env.jstqb の3環境
 
 - 文字と背景のコントラスト比は、明暗どちらの配色でも 4.5:1 以上にする。白文字の背景は `--brand-fill`・`--danger-fill`、リンクは `--link` を使い、`themeColor` を直接使わない。E2E は各ページの対象要素が 1 件以上あることも確かめる。
 - アプリ画面で、ナビの外に新しく置くリンクの名前には、ナビの項目名と「学習」「模擬」「進捗」を含めない（E2E の部分一致ロケーターと衝突するため）。ホームの出典リンクは原典名に「シラバス」を含む既存の例外で、E2E はナビ内に絞って操作する。姉妹アプリ名は `npm run validate` で検証する。
-- `exam.json` の SEO・法務項目には、試験実施団体との関係を誤認させる語（`src/shared/seo.ts` の `FORBIDDEN_LEGAL_WORDS`）を使わない。
+- `exam.json` の SEO・法務項目には、試験実施団体との関係を誤認させる語（`src/shared/seo.ts` の `FORBIDDEN_LEGAL_WORDS`）を使わない。OGP カードの英字も同じ方針とし、色面には `/icon.svg` と同じ略号だけを描く。団体名は、無関係であることを示す小さな文にだけ書く。
 - CSP を緩めないため、インラインの `style` と実行可能な `script` は使わない。
 
 ## 4. D1 スキーマ
