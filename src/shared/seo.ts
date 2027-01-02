@@ -18,6 +18,11 @@ export const FORBIDDEN_LEGAL_WORDS = ['公認', '認定', '準拠', '対応', '�
 
 /** OGP カードの唯一の定義。画像は scripts/og-card.ts がビルド時に作り、Worker に埋め込んで path で配信する */
 export const OG_IMAGE = { path: '/og-card.png', width: 1200, height: 630, type: 'image/png' } as const;
+/** 合格プランナー（応用情報だけ）のカード。大きさと形式は OG_IMAGE と同じ */
+export const PLAN_OG_IMAGE = {
+  path: '/plan-og-card.png',
+  alt: '最後の応用情報 合格プランナーの紹介画像',
+} as const;
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(
@@ -135,7 +140,7 @@ export function renderLlmsTxt(
   syllabus: Syllabus,
   questions: readonly Question[],
   origin: string,
-  { guideLabel = '' }: { guideLabel?: string } = {},
+  { guideLabel = '', plannerPath = '' }: { guideLabel?: string; plannerPath?: string } = {},
 ): string {
   const counts = topicQuestionCounts(questions, topicMap(syllabus));
   const topicLines = (nodes: SyllabusNode[], depth = 0): string =>
@@ -163,7 +168,7 @@ ${exam.copyrightNotice ? `\n${exam.copyrightNotice}\n` : ''}
 ## ページ
 
 - [トップ](${origin}/): 演習アプリ本体
-${guideLabel ? `- [${guideLabel}](${origin}/guide): 試験概要・学習計画・参考情報\n` : ''}- [出典一覧](${origin}/sources.md): 参考にした公開文書と版
+${guideLabel ? `- [${guideLabel}](${origin}/guide): 試験概要・学習計画・参考情報\n` : ''}${plannerPath ? `- [合格プランナー](${origin}${plannerPath}): 2026年度後期（最終回）の残り日数・苦手分野別計画と今日の10問\n` : ''}- [出典一覧](${origin}/sources.md): 参考にした公開文書と版
 
 ${siblings ? `## 姉妹アプリ\n\n${siblings}\n` : ''}## 収録分野
 

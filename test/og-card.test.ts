@@ -8,7 +8,9 @@ import {
   encodePng,
   GLYPHS,
   rasterizeOgCard,
+  rasterizePlanOgCard,
   renderOgCard,
+  renderPlanOgCard,
   textWidth,
 } from '../scripts/og-card';
 import { topicMap } from '../src/shared/content';
@@ -238,6 +240,42 @@ it('3 試験の画像は互いに異なる', async () => {
     exams.map(async (exam) => Buffer.from(renderOgCard((await loadExam(exam)).config)).toString('base64')),
   );
   expect(new Set(cards).size).toBe(3);
+});
+describe('合格プランナーのカード', () => {
+  it('見出しを 2 行に分けて右端の余白を守り、略号と団体名の規則を保つ', async () => {
+    const { config } = await loadExam('ap');
+    const { width, height, texts } = rasterizePlanOgCard(config);
+    expect([width, height]).toEqual([1200, 630]);
+    expect(texts.map(({ text }) => text)).toEqual([
+      'AP',
+      '2027 FEB - MAR',
+      'FINAL AP',
+      'STUDY PLANNER',
+      'NO SIGNUP',
+      'DAILY 10-Q',
+      'WEAK FOCUS',
+      'INDEPENDENT STUDY PROJECT',
+      'NOT AFFILIATED WITH IPA',
+    ]);
+    for (const { text, left, scale } of texts)
+      expect(left + textWidth(text, scale), text).toBeLessThanOrEqual(1200 - 60);
+    // 見出しは色面の略号に次ぐ大きさ、団体名は最も小さな否定文にだけ使う。
+    expect(texts.filter(({ scale }) => scale === 8).map(({ text }) => text)).toEqual([
+      'FINAL AP',
+      'STUDY PLANNER',
+    ]);
+    expect(texts.filter(({ text }) => text.includes('IPA')).map(({ scale }) => scale)).toEqual([3]);
+    for (const { text, color, background } of texts)
+      expect(contrast(color, background), text).toBeGreaterThanOrEqual(4.5);
+  });
+  it('PNG として正しく、10 KB 未満で、既存のカードとは別の画像になる', async () => {
+    const { config } = await loadExam('ap');
+    const png = renderPlanOgCard(config);
+    expect(png.byteLength).toBeLessThan(MAX_CARD_BYTES);
+    expect(readChunks(png).map(({ type }) => type)).toEqual(['IHDR', 'PLTE', 'IDAT', 'IEND']);
+    expect(png).toEqual(renderPlanOgCard(config));
+    expect(Buffer.from(png).equals(Buffer.from(renderOgCard(config)))).toBe(false);
+  });
 });
 it('描けない文字列と多すぎる色を、壊れた画像にせずエラーにする', () => {
   expect([textWidth('', 1), textWidth('FL', 2)]).toEqual([0, 22]);
