@@ -1,9 +1,12 @@
 import { qualityForAttempt, updateSrs } from '../shared/sm2';
+import { evaluateApSchedule, scheduleVersion } from '../shared/ap-schedule';
 import { topicMap } from '../shared/content';
+import { hasPlanner, PLAN_PATH, summarizePlannerBank } from '../shared/planner';
 import { guideLabel, guideModeOf, type ExamResources } from '../shared/resources';
 import {
   matchesIfNoneMatch,
   OG_IMAGE,
+  PLAN_OG_IMAGE,
   renderIconSvg,
   renderLlmsTxt,
   renderNotFoundHtml,
@@ -23,6 +26,7 @@ import type {
 } from '../shared/types';
 import { IMPORT_LIMITS, isObject, validateAttempt, validateSession } from '../shared/validation';
 import { renderGuidePage } from './guide';
+import { renderPlanPage } from './plan';
 import { listSitemapPaths, renderQuestionPage, renderTopicPage } from './ssr';
 
 declare const __EXAM__: ExamId;
@@ -35,6 +39,8 @@ declare const __CONTENT__: { exam: ExamConfig; syllabus: Syllabus; questions: Qu
 declare const __BUILD_HASH__: string | undefined;
 declare const __RESOURCES__: ExamResources | undefined;
 declare const __OG_CARD_BASE64__: string | undefined;
+declare const __PLAN_JS__: string | undefined;
+declare const __PLAN_OG_CARD_BASE64__: string | undefined;
 
 type Env = { DB: D1Database; TOKEN_SHA256: string; EXAM?: string };
 const D1_MAX_BOUND_PARAMS = 100;
@@ -45,11 +51,26 @@ const topics = topicMap(content.syllabus);
 // 単体テストなどビルドを経ない実行では未定義になる。その場合 /guide は公開しない。
 const resources = typeof __RESOURCES__ === 'object' && __RESOURCES__ !== null ? __RESOURCES__ : null;
 // 起動時に一度だけ復号し、要求ごとの変換をなくす。未定義か空なら公開せず、0 バイトの画像を返さない。
-const ogCard =
-  typeof __OG_CARD_BASE64__ === 'string' && __OG_CARD_BASE64__
-    ? Uint8Array.from(atob(__OG_CARD_BASE64__), (char) => char.charCodeAt(0))
+const decodeImage = (base64: string | undefined): Uint8Array<ArrayBuffer> | null =>
+  base64 ? Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)) : null;
+const ogCard = decodeImage(typeof __OG_CARD_BASE64__ === 'string' ? __OG_CARD_BASE64__ : undefined);
+// 合格プランナーは応用情報だけ。/plan.js を同梱しない試験ではこの式がビルド時に null へ置き換わり、
+// 描画処理ごと Worker に入らない（/plan 系のパスはすべて 404 になる）。
+const planner =
+  typeof __PLAN_JS__ === 'string' && hasPlanner(content.exam.exam)
+    ? {
+        bank: summarizePlannerBank(content.exam, content.syllabus, content.questions),
+        js: __PLAN_JS__,
+        ogCard: decodeImage(
+          typeof __PLAN_OG_CARD_BASE64__ === 'string' ? __PLAN_OG_CARD_BASE64__ : undefined,
+        ),
+        render: renderPlanPage,
+      }
     : null;
-const sitemapPaths = listSitemapPaths(content.syllabus, content.questions, resources ? ['/guide'] : []);
+const sitemapPaths = listSitemapPaths(content.syllabus, content.questions, [
+  ...(resources ? ['/guide'] : []),
+  ...(planner ? [PLAN_PATH] : []),
+]);
 const CONTENT_ROUTE = /^\/(q|topics)\/([A-Za-z0-9._-]+)(\/?)$/;
 // 単体テストなどビルドを経ない実行では未定義になる。
 const BUILD_HASH = typeof __BUILD_HASH__ === 'string' && __BUILD_HASH__ ? __BUILD_HASH__ : 'dev';
@@ -323,10 +344,10 @@ async function progress(db: D1Database): Promise<Progress> {
   };
 }
 /**
- * 試験ガイド・問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの内容だけで描画する。
+ * 試験ガイド・合格プランナー・問題・トピックの SSR ページを返す。D1 は使わず、埋め込み済みの内容だけで描画する。
  * 未知の ID に If-None-Match: * が付いても 304 にしないよう、存在の確認を先に行う。
  */
-function handleContentPage(request: Request, url: URL): Response | null {
+function handleContentPage(request: Request, url: URL, now: Date): Response | null {
   const moved = (path: string): Response =>
     new Response(null, {
       status: 308,
@@ -336,7 +357,17 @@ function handleContentPage(request: Request, url: URL): Response | null {
     publicCached(request, url, render, 'text/html; charset=utf-8', etagKey);
   if (resources && url.pathname === '/guide/') return moved('/guide');
   if (resources && url.pathname === '/guide')
-    return page(() => renderGuidePage(resources, content, canonicalOrigin, topics), 'guide');
+    return page(
+      () => renderGuidePage(resources, content, canonicalOrigin, topics, now),
+      // 日程を載せる試験だけ、日付と申込状態が変わるたびに別の版として扱う。
+      resources.examSchedule ? `guide-${scheduleVersion(evaluateApSchedule(now))}` : 'guide',
+    );
+  if (planner && url.pathname === `${PLAN_PATH}/`) return moved(PLAN_PATH);
+  if (planner && url.pathname === PLAN_PATH)
+    return page(
+      () => planner.render(content, planner.bank, canonicalOrigin, now),
+      `plan-${scheduleVersion(evaluateApSchedule(now))}`,
+    );
   const match = CONTENT_ROUTE.exec(url.pathname);
   if (!match) return null;
   const [, kind, id, slash] = match;
@@ -349,7 +380,7 @@ function handleContentPage(request: Request, url: URL): Response | null {
     : page(() => renderTopicPage(pathNodes!, content, canonicalOrigin, topics), `t-${id}`);
 }
 /** API 以外の GET / HEAD を処理する。一覧にないパスはすべて 404 にする */
-function handlePage(request: Request, url: URL): Response {
+function handlePage(request: Request, url: URL, now: Date): Response {
   const asset = (
     body: string | (() => string),
     type: string,
@@ -360,6 +391,9 @@ function handlePage(request: Request, url: URL): Response {
   // asset() は charset を付けるため、画像には使わない。
   if (ogCard && url.pathname === OG_IMAGE.path)
     return publicCached(request, url, ogCard, OG_IMAGE.type, 'og-card', STATIC_META_CACHE);
+  if (planner?.ogCard && url.pathname === PLAN_OG_IMAGE.path)
+    return publicCached(request, url, planner.ogCard, OG_IMAGE.type, 'plan-og-card', STATIC_META_CACHE);
+  if (planner && url.pathname === '/plan.js') return asset(planner.js, 'text/javascript', 'plan-js');
   switch (url.pathname) {
     case '/':
       return asset(__HTML__, 'text/html', 'html');
@@ -397,6 +431,7 @@ function handlePage(request: Request, url: URL): Response {
         () =>
           renderLlmsTxt(content.exam, content.syllabus, content.questions, canonicalOrigin, {
             guideLabel: guideLabel(guideModeOf(resources)),
+            plannerPath: planner ? PLAN_PATH : '',
           }),
         'text/plain',
         'llms',
@@ -404,7 +439,7 @@ function handlePage(request: Request, url: URL): Response {
       );
     default:
       return (
-        handleContentPage(request, url) ??
+        handleContentPage(request, url, now) ??
         noStore(
           url,
           request.method === 'HEAD' ? null : renderNotFoundHtml(content.exam),
@@ -414,7 +449,8 @@ function handlePage(request: Request, url: URL): Response {
       );
   }
 }
-export async function handleRequest(request: Request, env: Env): Promise<Response> {
+/** now はテストで時刻を固定するための引数。要求のクエリ・ヘッダー・環境変数からは変えられない */
+export async function handleRequest(request: Request, env: Env, now: Date = new Date()): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   // 本番ホストの平文 HTTP だけを転送する。ローカルやプレビューのホストは対象にしない。
@@ -430,7 +466,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   const readable = request.method === 'GET' || request.method === 'HEAD';
   if (!path.startsWith('/api/'))
     return readable
-      ? handlePage(request, url)
+      ? handlePage(request, url, now)
       : fail(url, 'メソッドが許可されていません', 405, { Allow: 'GET, HEAD' });
   if (readable && path === '/api/health')
     return request.method === 'HEAD'
@@ -497,4 +533,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return reject('サーバー処理に失敗しました', 500);
   }
 }
-export default { fetch: handleRequest } satisfies ExportedHandler<Env>;
+// Workers は第 3 引数に ExecutionContext を渡す。時刻と取り違えないよう、必ず 2 引数で呼ぶ。
+export default {
+  fetch: (request: Request, env: Env) => handleRequest(request, env),
+} satisfies ExportedHandler<Env>;

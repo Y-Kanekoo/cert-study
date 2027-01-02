@@ -30,6 +30,7 @@ const OG_CARD_COPY: Record<ExamId, { hero: string; subject: string[]; independen
   },
 };
 const OG_CARD_BADGES = ['ORIGINAL QUESTIONS', 'SPACED REVIEW', 'MOCK EXAMS'];
+const PLAN_CARD_BADGES = ['NO SIGNUP', 'DAILY 10-Q', 'WEAK FOCUS'];
 
 /** 1 文字を 5×7 の格子で表す。1 行 5 ビットを 32 進数の 1 文字で書く */
 export const GLYPHS: Record<string, string> = {
@@ -157,8 +158,9 @@ export const createCanvas = (width: number, height: number): Canvas => ({
   data: new Uint8Array(width * height * 3),
   texts: [],
 });
-/** 画素を直接描く。同じ設定なら、どの環境でも同じ RGB になる */
-export function rasterizeOgCard(exam: ExamConfig): Canvas {
+const LEFT = 468;
+/** どのカードにも共通する、左の色面と略号 */
+function drawFrame(exam: ExamConfig): { canvas: Canvas; theme: Rgb; panel: Rgb } {
   const { width, height } = OG_IMAGE;
   const canvas = createCanvas(width, height);
   const theme = parseHex(exam.themeColor);
@@ -178,23 +180,45 @@ export function rasterizeOgCard(exam: ExamConfig): Canvas {
     heroScale,
     PAPER,
   );
-
-  const left = 468;
-  copy.subject.forEach((line, index) => drawText(canvas, line, left, 84 + index * 50, 4, INK));
-  drawText(canvas, 'FREE PRACTICE', left, 210, 8, panel);
-  let badgeX = left;
-  let badgeY = 312;
-  for (const badge of OG_CARD_BADGES) {
+  return { canvas, theme, panel };
+}
+function drawBadges(canvas: Canvas, badges: readonly string[], top: number, theme: Rgb, panel: Rgb): void {
+  let badgeX = LEFT;
+  let badgeY = top;
+  for (const badge of badges) {
     const badgeWidth = textWidth(badge, 3) + 40;
-    if (badgeX + badgeWidth > width - 60) {
-      badgeX = left;
+    if (badgeX + badgeWidth > canvas.width - 60) {
+      badgeX = LEFT;
       badgeY += 64;
     }
     fillRect(canvas, badgeX, badgeY, badgeWidth, 49, mix(theme, PAPER, 88));
     drawText(canvas, badge, badgeX + 20, badgeY + 14, 3, panel);
     badgeX += badgeWidth + 16;
   }
-  copy.independence.forEach((line, index) => drawText(canvas, line, left, 462 + index * 34, 3, MUTED));
+}
+const drawIndependence = (canvas: Canvas, exam: ExamId): void =>
+  OG_CARD_COPY[exam].independence.forEach((line, index) =>
+    drawText(canvas, line, LEFT, 462 + index * 34, 3, MUTED),
+  );
+/** 画素を直接描く。同じ設定なら、どの環境でも同じ RGB になる */
+export function rasterizeOgCard(exam: ExamConfig): Canvas {
+  const { canvas, theme, panel } = drawFrame(exam);
+  OG_CARD_COPY[exam.exam].subject.forEach((line, index) =>
+    drawText(canvas, line, LEFT, 84 + index * 50, 4, INK),
+  );
+  drawText(canvas, 'FREE PRACTICE', LEFT, 210, 8, panel);
+  drawBadges(canvas, OG_CARD_BADGES, 312, theme, panel);
+  drawIndependence(canvas, exam.exam);
+  return canvas;
+}
+/** 合格プランナー（/plan）のカード。見出しは右端を越えないよう 2 行に分ける */
+export function rasterizePlanOgCard(exam: ExamConfig): Canvas {
+  const { canvas, theme, panel } = drawFrame(exam);
+  drawText(canvas, '2027 FEB - MAR', LEFT, 76, 4, INK);
+  drawText(canvas, 'FINAL AP', LEFT, 132, 8, panel);
+  drawText(canvas, 'STUDY PLANNER', LEFT, 204, 8, panel);
+  drawBadges(canvas, PLAN_CARD_BADGES, 296, theme, panel);
+  drawIndependence(canvas, exam.exam);
   return canvas;
 }
 
@@ -245,3 +269,4 @@ export function encodePng({ width, height, data }: Canvas): Uint8Array {
   return png;
 }
 export const renderOgCard = (exam: ExamConfig): Uint8Array => encodePng(rasterizeOgCard(exam));
+export const renderPlanOgCard = (exam: ExamConfig): Uint8Array => encodePng(rasterizePlanOgCard(exam));

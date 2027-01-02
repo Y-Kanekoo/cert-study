@@ -93,7 +93,7 @@ export function composeMock(
 export function mockTypes(config: MockConfig): Question['type'][] {
   return config.types ?? (config.selfGraded ? ['self'] : ['mcq', 'multi']);
 }
-function shuffle<T>(items: T[], random: () => number): T[] {
+export function shuffle<T>(items: T[], random: () => number): T[] {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));

@@ -102,14 +102,21 @@ export function renderSsrPage(
     entity: Record<string, unknown>;
     body: string;
     noindex?: boolean;
+    ogType?: 'article' | 'website';
+    ogImage?: { path: string; alt: string };
+    /** 同じ Origin から配信する ES モジュールのパス */
+    scripts?: readonly string[];
   },
 ): string {
   const crumbs = [{ name: 'ホーム', path: '/' }, ...page.crumbs];
   const url = `${origin}${crumbs.at(-1)!.path}`;
   const title = escapeHtml(page.title);
   const description = escapeHtml(page.description);
-  const image = escapeHtml(ogImageUrl(origin));
-  const imageAlt = escapeHtml(ogImageAlt(exam));
+  const image = escapeHtml(page.ogImage ? `${origin}${page.ogImage.path}` : ogImageUrl(origin));
+  const imageAlt = escapeHtml(page.ogImage?.alt ?? ogImageAlt(exam));
+  const scripts = (page.scripts ?? [])
+    .map((path) => `\n    <script type="module" src="${escapeHtml(path)}"></script>`)
+    .join('');
   const jsonLd = safeJsonLd({
     '@context': 'https://schema.org',
     '@graph': [
@@ -143,7 +150,7 @@ export function renderSsrPage(
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/app.css" />
-    <meta property="og:type" content="article" />
+    <meta property="og:type" content="${page.ogType ?? 'article'}" />
     <meta property="og:locale" content="ja_JP" />
     <meta property="og:site_name" content="${escapeHtml(exam.appTitle)}" />
     <meta property="og:title" content="${title}" />
@@ -160,7 +167,7 @@ export function renderSsrPage(
     <meta name="twitter:image" content="${image}" />
     <meta name="twitter:image:alt" content="${imageAlt}" />
     <title>${title}</title>
-    <script type="application/ld+json">${jsonLd}</script>
+    <script type="application/ld+json">${jsonLd}</script>${scripts}
   </head>
   <body>
     <div class="shell ssr">

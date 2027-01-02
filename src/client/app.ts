@@ -21,6 +21,16 @@ import { filterPracticeQuestions, type WrongPeriod } from '../shared/filters';
 import { isCorrectChoice, selectedIndices } from '../shared/grading';
 import { formatTopicLabel, inSubtree, topicMap } from '../shared/content';
 import { serializeAttemptsCsv } from '../shared/csv';
+import {
+  hasPlanner,
+  parsePlannerQuery,
+  PLAN_PATH,
+  PLAN_STORAGE_KEY,
+  serializePlannerQuery,
+  summarizePlannerBank,
+  type DeckRequest,
+  type PlannerBankSummary,
+} from '../shared/planner';
 import { guideLabel } from '../shared/resources';
 import { defaultDisclaimer, escapeHtml as esc, renderLegalFooter } from '../shared/seo';
 import {
@@ -39,9 +49,11 @@ import {
   availableReviewQueue,
   choiceLabel,
   continuationPool,
+  drawPlanDeck,
   homeStats,
   remainingMs,
   resolveDeepLink,
+  resolvePlanDeck,
 } from './logic';
 import { restoreConfirmation, restoreNotices, writeAll } from './restore';
 
@@ -68,6 +80,8 @@ type Run = {
   feedback?: string;
   /** 外部リンクから始めた演習のトピック。結果画面に続きの導線を出す */
   deepLinkTopic?: string;
+  /** 合格プランナーから始めた「今日の10問」の条件。結果画面に計画へ戻る導線を出す */
+  plan?: DeckRequest;
 };
 type RunOptions = Partial<Run> & { preserveChoiceOrder?: boolean };
 const SELF_SCORE_LABELS = ['できなかった', '一部できた', 'できた'];
@@ -354,7 +368,7 @@ function home(): void {
     ? `<section class="panel notes-panel"><h3>試験の目安・注記</h3><ul class="notes-list">${content.exam.notes.map((note) => `<li>${esc(note)}</li>`).join('')}</ul></section>`
     : '';
   shell(
-    `<h2>学習ダッシュボード</h2><div class="grid cards"><div class="card"><span>今日の復習</span><strong>${stats.due}問</strong></div><div class="card"><span>定着率</span><strong>${pct(stats.retentionRate)}</strong></div><div class="card"><span>解答数</span><strong>${stats.answered}問</strong></div><div class="card"><span>正答率</span><strong>${pct(stats.accuracy)}</strong></div><div class="card"><span>連続学習日数</span><strong>${stats.streak}日</strong></div></div><div class="actions"><button class="btn" data-go="practice">練習</button><button class="btn" data-go="review">復習</button><button class="btn" data-go="retention">定着チェック</button><button class="btn secondary" data-go="mock">模擬試験</button><button class="btn secondary" data-go="syllabus">シラバス</button><button class="btn secondary" data-go="analytics">分析</button></div><p class="source">基準: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name)} ${esc(source.version)}（公式PDF）</a></p>${notes}${guideName ? `<p class="guide-link"><a href="/guide">${esc(guideName)}</a></p>` : ''}${content.questions.length ? '' : '<p class="panel">検証済みの問題はまだありません。シラバスは閲覧できます。</p>'}`,
+    `<h2>学習ダッシュボード</h2><div class="grid cards"><div class="card"><span>今日の復習</span><strong>${stats.due}問</strong></div><div class="card"><span>定着率</span><strong>${pct(stats.retentionRate)}</strong></div><div class="card"><span>解答数</span><strong>${stats.answered}問</strong></div><div class="card"><span>正答率</span><strong>${pct(stats.accuracy)}</strong></div><div class="card"><span>連続学習日数</span><strong>${stats.streak}日</strong></div></div><div class="actions"><button class="btn" data-go="practice">練習</button><button class="btn" data-go="review">復習</button><button class="btn" data-go="retention">定着チェック</button><button class="btn secondary" data-go="mock">模擬試験</button><button class="btn secondary" data-go="syllabus">シラバス</button><button class="btn secondary" data-go="analytics">分析</button></div><p class="source">基準: <a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name)} ${esc(source.version)}（公式PDF）</a></p>${notes}${guideName ? `<p class="guide-link"><a href="/guide">${esc(guideName)}</a></p>` : ''}${hasPlanner(content.exam.exam) ? `<p class="guide-link"><a href="${PLAN_PATH}">合格プランナー</a></p>` : ''}${content.questions.length ? '' : '<p class="panel">検証済みの問題はまだありません。シラバスは閲覧できます。</p>'}`,
   );
   bindGo();
 }
@@ -743,6 +757,10 @@ async function submitRun(): Promise<void> {
     passed: current.mode === 'mock' ? correct / current.questions.length >= (current.passRatio ?? 0.6) : null,
     detail: {
       mode: current.mode,
+      ...(current.plan && {
+        source: 'plan',
+        answeredAll: current.questions.every((q) => current.answers[q.id] !== undefined),
+      }),
       questionIds: current.questions.map((q) => q.id),
       flaggedIds: [...current.flags],
     },
@@ -816,9 +834,11 @@ function renderResult(): void {
     ? continuationPool(current.deepLinkTopic, current.questions, content.questions)
     : [];
   const continueCount = Math.min(CONTINUE_LIMIT, rest.length);
-  const followUp = current.deepLinkTopic
-    ? `${continueCount ? `<button class="btn" id="continue-topic">同じ分野を続けて${continueCount}問解く</button>` : '<p class="muted">この分野のほかの問題はありません。</p>'}<button class="btn secondary" id="go-home">トップへ</button>`
-    : '';
+  const followUp = current.plan
+    ? `<button class="btn" id="next-deck">別の10問を解く</button><a class="btn secondary" href="${esc(plannerReturnPath())}">合格プランナーに戻る</a>`
+    : current.deepLinkTopic
+      ? `${continueCount ? `<button class="btn" id="continue-topic">同じ分野を続けて${continueCount}問解く</button>` : '<p class="muted">この分野のほかの問題はありません。</p>'}<button class="btn secondary" id="go-home">トップへ</button>`
+      : '';
   const marked = bookmarks();
   const majors = content.syllabus.tree
     .map((node) => {
@@ -847,6 +867,24 @@ function renderResult(): void {
   $('#continue-topic')?.addEventListener('click', () =>
     startRun('practice', shuffle(rest).slice(0, continueCount)),
   );
+  const { plan } = current;
+  if (plan)
+    $('#next-deck')?.addEventListener('click', () => {
+      const avoid = new Set(current.questions.map((q) => q.id));
+      startRun(
+        'practice',
+        drawPlanDeck(
+          plan,
+          content.questions,
+          topicIndex,
+          progress.attempts,
+          plannerBank(),
+          Math.random,
+          avoid,
+        ),
+        { plan },
+      );
+    });
   $('#go-home')?.addEventListener('click', () => {
     run = null;
     navigate('home');
@@ -885,7 +923,7 @@ function analytics(): void {
 function settings(): void {
   const local = localProgress();
   shell(
-    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && !importing && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>JSON から復元</h3><label class="form">復元の方法<select id="restore-mode"><option value="replace">現在の履歴を上書きする</option><option value="merge">現在の履歴に追加する（重複は除く）</option></select></label><div class="actions"><button class="btn secondary" id="restore-local" ${mode === 'local' ? '' : 'disabled'}>JSON ファイルを選ぶ</button><input type="file" id="restore-file" accept=".json,application/json" aria-label="復元する JSON ファイル" hidden></div><p class="muted">${mode === 'local' ? '書き出した JSON の履歴とブックマークを、この端末に戻します。' : 'ローカル保存モードで利用できます（サーバー接続中は利用できません）'}</p></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p>${guideName ? `<p><a href="/guide">${esc(guideName)}</a></p>` : ''}<p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
+    `<h2>設定</h2><div class="grid two"><section class="panel"><h3>サーバー接続</h3><form class="form" id="token-form"><label>アクセストークン<input name="token" type="password" autocomplete="off" placeholder="${token() ? '保存済み' : 'トークンを入力'}"></label><button class="btn" type="submit">保存して接続</button></form><p>現在: ${mode === 'server' ? 'サーバー保存' : 'ローカル保存'}</p><button class="btn secondary" id="import" ${mode === 'server' && !importing && (local.attempts.length || local.sessions.length) ? '' : 'disabled'}>サーバーへ取り込み（${local.attempts.length}件）</button></section><section class="panel"><h3>学習設定</h3><label class="form">定着チェックの間隔<select id="gap">${[3, 7, 14, 30].map((value) => `<option value="${value}" ${gap() === value ? 'selected' : ''}>${value}日</option>`).join('')}</select></label><div class="actions"><button class="btn secondary" id="export">履歴を JSON で書き出す</button><button class="btn secondary" id="export-csv">回答履歴をCSVで書き出す</button><button class="btn danger" id="reset">履歴をリセット</button></div></section><section class="panel"><h3>JSON から復元</h3><label class="form">復元の方法<select id="restore-mode"><option value="replace">現在の履歴を上書きする</option><option value="merge">現在の履歴に追加する（重複は除く）</option></select></label><div class="actions"><button class="btn secondary" id="restore-local" ${mode === 'local' ? '' : 'disabled'}>JSON ファイルを選ぶ</button><input type="file" id="restore-file" accept=".json,application/json" aria-label="復元する JSON ファイル" hidden></div><p class="muted">${mode === 'local' ? '書き出した JSON の履歴とブックマークを、この端末に戻します。' : 'ローカル保存モードで利用できます（サーバー接続中は利用できません）'}</p></section><section class="panel"><h3>出典・版</h3><p>${esc(content.syllabus.source.name)} ${esc(content.syllabus.source.version)}</p><p><a href="${esc(content.syllabus.source.url)}" target="_blank" rel="noopener noreferrer">原典を見る</a></p><p><a href="/sources.md" target="_blank" rel="noopener noreferrer">出典一覧</a></p>${guideName ? `<p><a href="/guide">${esc(guideName)}</a></p>` : ''}${hasPlanner(content.exam.exam) ? `<p><a href="${PLAN_PATH}">合格プランナー</a></p>` : ''}<p class="muted">${esc(defaultDisclaimer(content.exam))}</p>${content.exam.copyrightNotice ? `<p class="muted">${esc(content.exam.copyrightNotice)}</p>` : ''}</section></div>`,
   );
   $('#token-form')?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1013,6 +1051,37 @@ function openDeepLink(): boolean {
   startRun('practice', [question], { deepLinkTopic: question.topic, preserveChoiceOrder: true });
   return true;
 }
+const plannerBank = (): PlannerBankSummary =>
+  summarizePlannerBank(content.exam, content.syllabus, content.questions);
+/** 結果画面から戻る計画。保存した条件も URL と同じ検証を通し、使えなければ既定の計画に戻す */
+function plannerReturnPath(): string {
+  try {
+    const saved = sessionStorage.getItem(PLAN_STORAGE_KEY);
+    if (saved) return `${PLAN_PATH}?${serializePlannerQuery(parsePlannerQuery(saved, new Date()))}`;
+  } catch {
+    // sessionStorage を使えない環境では、条件のない計画へ戻す。
+  }
+  return PLAN_PATH;
+}
+/** 合格プランナーの「今日の10問」を始める。再読み込みで別の10問が始まらないよう、指定を先に消す */
+function openPlanDeck(): boolean {
+  if (!hasPlanner(content.exam.exam)) return false;
+  const deck = resolvePlanDeck(
+    location.hash,
+    content.questions,
+    topicIndex,
+    progress.attempts,
+    plannerBank(),
+    Math.random,
+  );
+  if (!deck) return false;
+  replaceUrl('/#practice');
+  // 模擬試験の途中で始めたときは、残り時間の計測を止めてから切り替える。
+  if (tick) clearInterval(tick);
+  tick = null;
+  startRun('practice', deck.questions, { plan: deck.request });
+  return true;
+}
 async function init(): Promise<void> {
   try {
     const pendingToken = location.hash.startsWith('#token=')
@@ -1024,10 +1093,12 @@ async function init(): Promise<void> {
     questionIds = new Set(content.questions.map((question) => question.id));
     if (pendingToken !== null) localStorage.setItem(tokenKey(), pendingToken);
     await connect();
-    if (!openDeepLink()) render();
+    if (!openPlanDeck() && !openDeepLink()) render();
     // 別のタブでの付け外しを、この画面のボタンにも反映する。
     window.addEventListener('storage', syncBookmarkButtons);
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', () => {
+      if (!openPlanDeck()) render();
+    });
   } catch {
     root!.textContent = 'コンテンツを読み込めませんでした。再読み込みしてください。';
   }

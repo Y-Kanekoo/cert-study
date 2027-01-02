@@ -24,6 +24,17 @@ declare module 'node:child_process' {
     args: string[],
     options: { cwd: string; encoding: 'utf8'; env: Record<string, string | undefined> },
   ): { status: number | null; stdout: string; stderr: string };
+  export type ChildProcess = {
+    stdout: { on(event: 'data', listener: (chunk: Uint8Array) => void): void };
+    once(event: 'error', listener: (error: Error) => void): void;
+    once(event: 'exit', listener: (code: number | null) => void): void;
+    kill(): boolean;
+  };
+  export function spawn(
+    command: string,
+    args: string[],
+    options: { env: Record<string, string | undefined>; stdio: ['ignore', 'pipe', 'inherit'] },
+  ): ChildProcess;
 }
 declare module 'node:util' {
   export function parseArgs<Name extends string>(config: {
@@ -63,11 +74,13 @@ declare module 'node:http' {
     end(body: Uint8Array | string): void;
   };
   export function createServer(handler: (incoming: IncomingMessage, outgoing: ServerResponse) => void): {
-    listen(port: number, hostname: string): void;
+    listen(port: number, hostname: string, listening?: () => void): void;
+    address(): { port: number } | string | null;
   };
 }
 declare const process: {
   argv: string[];
+  execPath: string;
   env: Record<string, string | undefined>;
   exitCode?: number;
   exit(code?: number): never;

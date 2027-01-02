@@ -1,15 +1,20 @@
+import { evaluateApSchedule, formatApplicationRange, formatRange } from '../shared/ap-schedule';
 import { topicQuestionCounts } from '../shared/content';
+import { scheduleStatusView, scheduleTableView } from '../shared/plan-view';
 import {
   guideLabel,
   guideModeOf,
   isAllowedGuideLinkPath,
+  isAllowedPlannerPath,
   isApprovedCommercial,
   isSafeOfficialUrl,
   type ExamResources,
+  type ExamSchedule,
   type ResourceItem,
 } from '../shared/resources';
 import { escapeHtml } from '../shared/seo';
-import type { SyllabusNode } from '../shared/types';
+import type { ExamId, SyllabusNode } from '../shared/types';
+import { toHtml } from './plan';
 import { renderSsrPage, type SiteContent } from './ssr';
 
 const LINK_LABELS: Record<string, string> = {
@@ -39,6 +44,26 @@ function resourceSection(heading: string, items: readonly ResourceItem[]): strin
   return `<section class="panel"><h2>${heading}</h2><ul class="guide-cards">${cards}</ul></section>`;
 }
 
+/** 公表日程と現在の状態。スクリプトを使わず、要求を受けた時刻から求める */
+function scheduleSection(exam: ExamId, schedule: ExamSchedule | undefined, now: Date): string {
+  if (!schedule || exam !== 'ap') return '';
+  const table = scheduleTableView([
+    ['申込受付', formatApplicationRange(schedule.applicationStart, schedule.applicationEnd)],
+    ...schedule.sessions.map(({ label, start, end }) => [label, formatRange(start, end)] as const),
+    [schedule.specialExam.label, formatRange(schedule.specialExam.date, schedule.specialExam.date)],
+  ]);
+  const notes = [schedule.specialExam.note, ...schedule.notes]
+    .map((note) => `<li>${escapeHtml(note)}</li>`)
+    .join('');
+  const reference = isSafeOfficialUrl(schedule.sourceUrl)
+    ? `<p>${externalLink(schedule.sourceUrl, schedule.sourceLabel)}</p>`
+    : '';
+  const planner = isAllowedPlannerPath(exam, schedule.plannerPath)
+    ? `<div class="actions"><a class="btn" href="${schedule.plannerPath}">合格プランナーを開く</a></div>`
+    : '';
+  return `<section class="panel"><h2>${escapeHtml(schedule.heading)}</h2>${toHtml(scheduleStatusView(evaluateApSchedule(now)))}${toHtml(table)}<ul>${notes}</ul><p class="muted">確認日: ${escapeHtml(schedule.verifiedAt)}</p>${reference}${planner}</section>`;
+}
+
 /**
  * 試験ガイドの HTML。検証やビルドを経ない値を渡されても安全なよう、
  * リンクの行き先と商用枠の承認をここでもう一度確かめる。
@@ -48,6 +73,7 @@ export function renderGuidePage(
   content: SiteContent,
   origin: string,
   topics: Map<string, SyllabusNode[]>,
+  now: Date = new Date(),
 ): string {
   const { exam } = content;
   const topicIds = new Set(topicQuestionCounts(content.questions, topics).keys());
@@ -72,7 +98,7 @@ export function renderGuidePage(
       return `<li class="guide-card"><h3>${escapeHtml(phase)}</h3>${paragraphs([goal, recommendedAction])}${link}</li>`;
     })
     .join('');
-  const body = `<article class="panel"><h1>${escapeHtml(resources.title)}</h1>${disclosure}${paragraphs(resources.overview)}<p class="muted">更新日: ${escapeHtml(resources.updatedAt)}</p></article>${transition}<section class="panel"><h2>進め方の目安</h2><ol class="guide-cards">${steps}</ol></section>${resourceSection('参考情報', references)}${resourceSection('参考教材', commercial)}<div class="actions"><a class="btn" href="/">アプリを開く</a></div>`;
+  const body = `<article class="panel"><h1>${escapeHtml(resources.title)}</h1>${disclosure}${paragraphs(resources.overview)}<p class="muted">更新日: ${escapeHtml(resources.updatedAt)}</p></article>${transition}${scheduleSection(exam.exam, resources.examSchedule, now)}<section class="panel"><h2>進め方の目安</h2><ol class="guide-cards">${steps}</ol></section>${resourceSection('参考情報', references)}${resourceSection('参考教材', commercial)}<div class="actions"><a class="btn" href="/">アプリを開く</a></div>`;
   return renderSsrPage(exam, origin, {
     title: `${resources.title} | ${exam.appTitle}`,
     description: resources.seoDescription,
