@@ -167,6 +167,7 @@ describe.each(exams)('%s の公開ページ', (exam) => {
     const urls = [
       `${config.publicUrl}/`,
       `${config.publicUrl}/guide`,
+      ...(exam === 'ap' ? [`${config.publicUrl}/plan`] : []),
       ...[...topicMap(syllabus).keys()].map((id) => `${config.publicUrl}/topics/${id}`),
       ...verified.map((question) => `${config.publicUrl}/q/${question.id}`),
     ];

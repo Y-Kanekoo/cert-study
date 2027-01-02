@@ -2,6 +2,7 @@ import { build, type Plugin } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { topicMap, topicQuestionCounts } from '../src/shared/content';
+import { hasPlanner, summarizePlannerBank, type PlannerBankSummary } from '../src/shared/planner';
 import {
   guideModeOf,
   sanitizeResourcesForBundle,
@@ -19,7 +20,7 @@ import {
   siteOrigin,
 } from '../src/shared/seo';
 import type { ExamConfig, Question, Syllabus } from '../src/shared/types';
-import { renderOgCard } from './og-card';
+import { renderOgCard, renderPlanOgCard } from './og-card';
 
 // ファイルへ書き出さない純粋なビルド処理。dist/ への出力は scripts/build.ts が担う。
 export type BuildAssets = { appJs: string; appCss: string; html: string; sources: string };
@@ -43,6 +44,21 @@ async function bundleClient(): Promise<string> {
     platform: 'browser',
     target: 'es2022',
     minify: true,
+  });
+  return result.outputFiles[0].text;
+}
+/** /plan だけで読み込むスクリプト。問題数と比率は、問題データから数えた値を埋め込む */
+export async function bundlePlan(bank: PlannerBankSummary): Promise<string> {
+  const result = await build({
+    entryPoints: ['src/client/plan.ts'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    charset: 'utf8',
+    minify: true,
+    define: { __PLANNER_DATA__: JSON.stringify(bank) },
   });
   return result.outputFiles[0].text;
 }
@@ -113,6 +129,13 @@ export async function buildWorker(
   const verified = questions.filter((q) => q.status === 'verified');
   const topicIds = new Set(topicQuestionCounts(verified, topicMap(syllabus)).keys());
   const bundledResources = resources && sanitizeResourcesForBundle(resources, topicIds);
+  // 合格プランナーは応用情報だけに同梱する。
+  const plan = hasPlanner(config.exam)
+    ? {
+        js: JSON.stringify(await bundlePlan(summarizePlannerBank(config, syllabus, verified))),
+        card: JSON.stringify(Buffer.from(renderPlanOgCard(config)).toString('base64')),
+      }
+    : { js: 'undefined', card: 'undefined' };
   const define = {
     __EXAM__: JSON.stringify(config.exam),
     __HTML__: JSON.stringify(
@@ -127,6 +150,8 @@ export async function buildWorker(
     __SOURCES__: JSON.stringify(assets.sources),
     __CONTENT__: JSON.stringify({ exam: config, syllabus, questions: verified }),
     __OG_CARD_BASE64__: JSON.stringify(Buffer.from(renderOgCard(config)).toString('base64')),
+    __PLAN_JS__: plan.js,
+    __PLAN_OG_CARD_BASE64__: plan.card,
     __RESOURCES__: bundledResources ? JSON.stringify(bundledResources) : 'undefined',
   };
   const bundle = async (buildHash: string): Promise<Uint8Array> => {

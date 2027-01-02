@@ -14,7 +14,7 @@ import {
 } from '../src/worker/ssr';
 
 type Env = { DB: D1Database; TOKEN_SHA256: string };
-type Fetch = (request: Request, env: Env) => Promise<Response>;
+type Fetch = (request: Request, env: Env, now?: Date) => Promise<Response>;
 type Site = SiteContent & { fetch: Fetch };
 type JsonLd = { '@context': string; '@graph': (Record<string, unknown> & { '@type': string })[] };
 
@@ -27,8 +27,10 @@ const env: Env = {
   }),
   TOKEN_SHA256: '',
 };
-const urlCounts: Record<ExamId, number> = { fe: 455, ap: 454, jstqb: 366 };
+const urlCounts: Record<ExamId, number> = { fe: 455, ap: 455, jstqb: 366 };
 const questionCounts: Record<ExamId, number> = { fe: 325, ap: 324, jstqb: 272 };
+/** 応用情報の /guide と /plan は日付で内容が変わるため、時刻を固定する */
+const NOW = new Date('2027-01-10T12:00:00+09:00');
 const sites = new Map<ExamId, Site>();
 
 async function loadWorker(content: SiteContent, resources?: ExamResources): Promise<Fetch> {
@@ -36,6 +38,7 @@ async function loadWorker(content: SiteContent, resources?: ExamResources): Prom
   vi.stubGlobal('__EXAM__', content.exam.exam);
   vi.stubGlobal('__CONTENT__', content);
   vi.stubGlobal('__RESOURCES__', resources);
+  vi.stubGlobal('__PLAN_JS__', content.exam.exam === 'ap' ? 'PLAN_JS' : undefined);
   for (const name of ['HTML', 'APP_JS', 'APP_CSS', 'MANIFEST', 'SOURCES']) vi.stubGlobal(`__${name}__`, name);
   return (await import('../src/worker/index')).handleRequest;
 }
@@ -45,7 +48,7 @@ function site(exam: ExamId): Site {
   return value;
 }
 const request = (fetch: Fetch, path: string, init?: RequestInit, origin = 'https://study.example') =>
-  fetch(new Request(`${origin}${path}`, init), env);
+  fetch(new Request(`${origin}${path}`, init), env, NOW);
 const attribute = (html: string, pattern: RegExp): string => pattern.exec(html)?.[1] ?? '';
 const title = (html: string): string => attribute(html, /<title>([^<]*)<\/title>/);
 function jsonLd(html: string): JsonLd {
@@ -102,9 +105,10 @@ describe.each(exams)('%s のサイトマップと公開ページ', (exam) => {
       expect(attribute(html, /<meta name="description" content="([^"]*)"/)).not.toBe('');
       const data = jsonLd(html);
       const guide = path === '/guide';
+      const plan = exam === 'ap' && path === '/plan';
       expect(data['@graph'].map((item) => item['@type'])).toEqual([
         'BreadcrumbList',
-        guide ? 'Article' : 'LearningResource',
+        guide ? 'Article' : plan ? 'WebApplication' : 'LearningResource',
       ]);
       expect(data['@graph'][1].url).toBe(url);
       const crumbs = data['@graph'][0].itemListElement as { position: number; item: string }[];
@@ -113,13 +117,17 @@ describe.each(exams)('%s のサイトマップと公開ページ', (exam) => {
       expect(crumbs.at(-1)?.item).toBe(url);
       expect(html).not.toMatch(/FAQPage|\/\?q=|noindex|undefined|\[object/);
       expect(html).not.toMatch(/<style|<[^>]*\s(?:style|on[a-z]+)=/);
-      expect(html.match(/<script/g)).toHaveLength(1);
+      // 合格プランナーだけは、構造化データに加えて同じ Origin のスクリプトを 1 つ読み込む。
+      expect(html.match(/<script/g)).toHaveLength(plan ? 2 : 1);
+      if (plan) expect(html).toContain('<script type="module" src="/plan.js"></script>');
       expect(html.match(/<h1/g)).toHaveLength(1);
       expect(html).toContain(escapeHtml(config.disclaimer));
       // サイト内リンクはサイトマップにあるページか、アプリへの # リンクだけ。
       const appLink = guide
         ? /^\/#(?:practice|mock|review|syllabus)$/
-        : /^\/#practice\?(?:question|topic)=[\w.-]+$/;
+        : plan
+          ? /^\/#(?:mock|practice\?section=(?:A|B|AB)&amp;count=10&amp;src=plan)$/
+          : /^\/#practice\?(?:question|topic)=[\w.-]+$/;
       for (const [, href] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g))
         expect(known.has(href) || appLink.test(href), href).toBe(true);
       expect(titles.has(title(html)), `title の重複: ${title(html)}`).toBe(false);
@@ -159,16 +167,19 @@ describe.each(exams)('%s のサイトマップと公開ページ', (exam) => {
   });
   it('全ページが ETag で 304、HEAD で空本文、末尾スラッシュで 308 を返す', async () => {
     const { fetch, syllabus, questions } = site(exam);
-    const pages = listSitemapPaths(syllabus, questions, ['/guide']).slice(1);
+    const dated = exam === 'ap' ? ['/guide', '/plan'] : [];
+    const pages = listSitemapPaths(syllabus, questions, exam === 'ap' ? dated : ['/guide']).slice(1);
     const tags = new Set<string>();
     for (const path of pages) {
       const head = await request(fetch, path, { method: 'HEAD' });
       const etag = head.headers.get('ETag') ?? '';
       expect([head.status, await head.text()], path).toEqual([200, '']);
       expect(etag).toBe(
-        path === '/guide'
-          ? '"dev-guide"'
-          : `"dev-${path.startsWith('/q/') ? 'q' : 't'}-${path.split('/')[2]}"`,
+        dated.includes(path)
+          ? `"dev-${path.slice(1)}-2027-01-10-before"`
+          : path === '/guide'
+            ? '"dev-guide"'
+            : `"dev-${path.startsWith('/q/') ? 'q' : 't'}-${path.split('/')[2]}"`,
       );
       expect(head.headers.get('Cache-Control')).toBe('public, no-cache');
       tags.add(etag);

@@ -1,6 +1,6 @@
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildWorker, loadAssets, type BuildAssets, type ExamContent } from '../scripts/build-worker';
 import { exams, loadExam, readJson } from '../scripts/content';
 import { validateResources } from '../scripts/resources';
@@ -128,6 +128,9 @@ describe.each(exams)('%s の試験ガイド', (exam) => {
   it('配信する Worker が D1 を使わずに 200・304・308・405 を返す', async () => {
     const { config, resources } = site(exam);
     const { fetch, text } = await bundle(site(exam));
+    // 応用情報は試験日程の状態を載せるため、日付と申込状態で版が変わる。
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-10T12:00:00+09:00') });
+    onTestFinished(() => void vi.useRealTimers());
     const response = await request(fetch, '/guide?utm_source=x');
     const html = await response.text();
     const etag = response.headers.get('ETag') ?? '';
@@ -135,7 +138,9 @@ describe.each(exams)('%s の試験ガイド', (exam) => {
     expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
     expect(response.headers.get('Cache-Control')).toBe('public, no-cache');
     expect(response.headers.get('Content-Security-Policy')).toBe(csp);
-    expect(etag).toMatch(/^"[0-9a-f]{16}-guide"$/);
+    expect(etag).toMatch(
+      exam === 'ap' ? /^"[0-9a-f]{16}-guide-2027-01-10-before"$/ : /^"[0-9a-f]{16}-guide"$/,
+    );
     expect(html).toBe(render(sanitizeResourcesForBundle(resources, site(exam).topicIds), exam));
     for (const header of [etag, `W/${etag}`, '*']) {
       const cached = await request(fetch, '/guide', { headers: { 'If-None-Match': header } });
@@ -330,6 +335,91 @@ describe('未承認リンクの 3 層の防御（RV-5）', () => {
     expect(matchesSchema(withItem({ ...item(), link: 'x' } as ResourceItem))).toBe(false);
     expect(matchesSchema({ ...copy(), seoDescription: '短い' })).toBe(false);
     expect(matchesSchema({ ...copy(), updatedAt: '2027-02-30' })).toBe(false);
+  });
+});
+
+describe('試験日程（examSchedule）', () => {
+  const schedule = () => structuredClone(site('ap').resources.examSchedule!);
+  const withSchedule = (edit: (value: ReturnType<typeof schedule>) => void): ExamResources => {
+    const value = schedule();
+    edit(value);
+    return { ...copy('ap'), examSchedule: value };
+  };
+  const renderAt = (resources: ExamResources, now: string, exam: ExamId = 'ap'): string => {
+    const { config, syllabus, questions } = site(exam);
+    return renderGuidePage(
+      resources,
+      { exam: config, syllabus, questions },
+      config.publicUrl,
+      topicMap(syllabus),
+      new Date(now),
+    );
+  };
+
+  it('公表日程・注記・出典とプランナーへの案内を、スクリプトなしで載せる', () => {
+    const html = renderAt(copy('ap'), '2027-02-10T09:00:00+09:00');
+    for (const text of [
+      '申込受付中・科目A 実施期間中',
+      '2027年1月27日（水）10:00〜2月16日（火）17:00',
+      '2027年2月6日（土）〜2月19日（金）',
+      '2027年3月3日（水）〜3月15日（月）',
+      '2027年3月27日（土）',
+      ...schedule().notes,
+      schedule().specialExam.note,
+      '<a class="btn" href="/plan">合格プランナーを開く</a>',
+      `<a href="${schedule().sourceUrl}" target="_blank" rel="noopener noreferrer">`,
+    ])
+      expect(html).toContain(text);
+    expect(html.match(/<script/g)).toHaveLength(1);
+  });
+  it.each<[string, (value: ReturnType<typeof schedule>) => void, string]>([
+    ['存在しない日付', (value) => (value.sessions[0].end = '2027-02-30'), '期間が不正'],
+    ['逆転した期間', (value) => (value.sessions[1].end = '2027-03-01'), '期間が不正'],
+    [
+      '存在しない申込日',
+      (value) => (value.applicationStart = '2027-02-30T10:00:00+09:00'),
+      'applicationStart',
+    ],
+    ['日本時間でない時刻', (value) => (value.applicationEnd = '2027-02-16T17:00:00Z'), 'applicationEnd'],
+    ['締切より後の開始', (value) => (value.applicationStart = '2027-02-17T10:00:00+09:00'), '締切より前'],
+    ['存在しない特別措置試験日', (value) => (value.specialExam.date = '2027-02-31'), 'specialExam.date'],
+    ['許可していない出典', (value) => (value.sourceUrl = 'https://www.ipa.go.jp/?utm_source=x'), 'sourceUrl'],
+    ['別の行き先', (value) => (value.plannerPath = '/plan?exam=a'), 'plannerPath'],
+    ['禁止語', (value) => (value.heading = '公式の日程'), '禁止語「公式」'],
+    ['本文中の URL', (value) => value.notes.push('https://www.ipa.go.jp/'), 'URL が含まれます'],
+  ])('%sを検証で拒否する', (_, edit, message) => {
+    expect(check(withSchedule(edit), 'ap').join('\n')).toContain(message);
+  });
+  it('ほかの試験に日程やプランナーの行き先を入れても、検証で拒否し表示しない', () => {
+    for (const exam of ['fe', 'jstqb'] as const) {
+      const resources = { ...copy(exam), examSchedule: schedule() };
+      expect(check(resources, exam).join('\n')).toContain('応用情報（ap）だけ');
+      expect(check(resources, exam).join('\n')).toContain('plannerPath');
+      const bundled = sanitizeResourcesForBundle(resources, site(exam).topicIds);
+      expect(bundled.examSchedule).not.toHaveProperty('plannerPath');
+      for (const html of [render(resources, exam), render(bundled, exam)]) {
+        expect(html).not.toMatch(/プランナー|schedule-status/);
+        expect(html).toBe(render(copy(exam), exam));
+      }
+    }
+  });
+  it('検証を通さずに渡した危険な値も、リンクにもタグにもしない', () => {
+    const payload = '"><img src=x onerror=alert(1)>';
+    const hostile = withSchedule((value) => {
+      value.heading = payload;
+      value.notes = [payload];
+      value.sessions[0].label = payload;
+      value.specialExam.note = payload;
+      value.sourceUrl = 'javascript:alert(1)';
+      value.sourceLabel = payload;
+      value.plannerPath = '//evil.example/plan';
+    });
+    for (const resources of [hostile, sanitizeResourcesForBundle(hostile, site('ap').topicIds)]) {
+      const html = renderAt(resources, '2027-02-10T09:00:00+09:00');
+      expect(html).not.toMatch(/<img|href="javascript:|evil\.example/);
+      for (const href of hrefs(html)) expect(href).toMatch(/^(?:https:\/\/|\/(?!\/))/);
+    }
+    expect(matchesSchema({ ...copy('ap'), examSchedule: { ...schedule(), extra: 1 } })).toBe(false);
   });
 });
 
