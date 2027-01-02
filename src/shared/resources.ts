@@ -23,6 +23,19 @@ export type GuideTransitionNotice = {
   points: string[];
   references: { label: string; url: string }[];
 };
+/** 公表済みの試験日程。現在の状態（受付中など）は日付から求めるため、ここには書かない */
+export type ExamSchedule = {
+  heading: string;
+  verifiedAt: string;
+  applicationStart: string;
+  applicationEnd: string;
+  sessions: { label: string; start: string; end: string }[];
+  specialExam: { label: string; date: string; note: string };
+  notes: string[];
+  sourceUrl: string;
+  sourceLabel: string;
+  plannerPath?: string;
+};
 export type GuideRoadmapStep = { phase: string; goal: string; recommendedAction: string; linkPath?: string };
 export type ExamResources = {
   exam: ExamId;
@@ -31,6 +44,7 @@ export type ExamResources = {
   seoDescription: string;
   overview: string[];
   transitionNotice?: GuideTransitionNotice;
+  examSchedule?: ExamSchedule;
   roadmap: GuideRoadmapStep[];
   resources: ResourceItem[];
 };
@@ -75,6 +89,9 @@ export function isAllowedGuideLinkPath(path: unknown, topicIds: ReadonlySet<stri
       (path.startsWith('/topics/') && topicIds.has(path.slice('/topics/'.length))))
   );
 }
+/** 合格プランナーへの案内は応用情報の /plan だけを認める */
+export const isAllowedPlannerPath = (exam: ExamId, path: unknown): path is '/plan' =>
+  exam === 'ap' && path === '/plan';
 /** リンクと PR 表示の対象になる、人が承認した商用の教材 */
 export const isApprovedCommercial = (item: ResourceItem): item is ResourceItem & { affiliateUrl: string } =>
   item.isCommercial === true && item.approvalStatus === 'approved' && isSafeHttpsUrl(item.affiliateUrl);
@@ -96,6 +113,7 @@ export function sanitizeResourcesForBundle(
   topicIds: ReadonlySet<string>,
 ): ExamResources {
   const notice = source.transitionNotice;
+  const schedule = source.examSchedule;
   return {
     exam: source.exam,
     updatedAt: source.updatedAt,
@@ -111,6 +129,24 @@ export function sanitizeResourcesForBundle(
         references: notice.references
           .filter(({ url }) => isSafeOfficialUrl(url))
           .map(({ label, url }) => ({ label, url })),
+      },
+    }),
+    ...(schedule && {
+      examSchedule: {
+        heading: schedule.heading,
+        verifiedAt: schedule.verifiedAt,
+        applicationStart: schedule.applicationStart,
+        applicationEnd: schedule.applicationEnd,
+        sessions: schedule.sessions.map(({ label, start, end }) => ({ label, start, end })),
+        specialExam: {
+          label: schedule.specialExam.label,
+          date: schedule.specialExam.date,
+          note: schedule.specialExam.note,
+        },
+        notes: [...schedule.notes],
+        sourceUrl: isSafeOfficialUrl(schedule.sourceUrl) ? schedule.sourceUrl : '',
+        sourceLabel: schedule.sourceLabel,
+        ...(isAllowedPlannerPath(source.exam, schedule.plannerPath) && { plannerPath: schedule.plannerPath }),
       },
     }),
     roadmap: source.roadmap.map(({ phase, goal, recommendedAction, linkPath }) => ({

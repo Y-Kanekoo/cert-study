@@ -32,6 +32,28 @@
       }
     ]
   },
+  "examSchedule": {
+    "heading": "2026年度後期（最終回）の試験日程",
+    "verifiedAt": "2027-01-02",
+    "applicationStart": "2027-01-27T10:00:00+09:00",
+    "applicationEnd": "2027-02-16T17:00:00+09:00",
+    "sessions": [
+      { "label": "科目A試験 実施期間（CBT 方式）", "start": "2027-02-06", "end": "2027-02-19" },
+      { "label": "科目B試験 実施期間（CBT 方式）", "start": "2027-03-03", "end": "2027-03-15" }
+    ],
+    "specialExam": {
+      "label": "特別措置試験（実施予定）",
+      "date": "2027-03-27",
+      "note": "申請期間（1/6〜1/22・点字は1/15まで）と申込期間（1/12〜1/29）は CBT 方式と異なります。"
+    },
+    "notes": [
+      "CBT 方式の試験時間は科目A・科目B とも 150 分です。",
+      "最新の日程・申込条件は IPA ウェブページでご確認ください。"
+    ],
+    "sourceUrl": "https://www.ipa.go.jp/shiken/2026/r08kou_exam.html",
+    "sourceLabel": "IPA: 令和8年度後期試験について（受験申込み）",
+    "plannerPath": "/plan"
+  },
   "roadmap": [
     {
       "phase": "1. 基礎を固める",
