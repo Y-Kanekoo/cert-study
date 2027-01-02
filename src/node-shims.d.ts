@@ -36,6 +36,11 @@ declare module 'node:crypto' {
   type Hash = { update(data: string | Uint8Array): Hash; digest(encoding: 'hex'): string };
   export function createHash(algorithm: 'sha256'): Hash;
 }
+declare module 'node:zlib' {
+  export function crc32(data: Uint8Array): number;
+  export function deflateSync(data: Uint8Array, options?: { level?: number }): Uint8Array;
+  export function inflateSync(data: Uint8Array, options?: { maxOutputLength?: number }): Uint8Array;
+}
 declare module 'node:sqlite' {
   export class DatabaseSync {
     constructor(path: string);

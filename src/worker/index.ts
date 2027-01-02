@@ -3,6 +3,7 @@ import { topicMap } from '../shared/content';
 import { guideLabel, guideModeOf, type ExamResources } from '../shared/resources';
 import {
   matchesIfNoneMatch,
+  OG_IMAGE,
   renderIconSvg,
   renderLlmsTxt,
   renderNotFoundHtml,
@@ -33,6 +34,7 @@ declare const __SOURCES__: string;
 declare const __CONTENT__: { exam: ExamConfig; syllabus: Syllabus; questions: Question[] };
 declare const __BUILD_HASH__: string | undefined;
 declare const __RESOURCES__: ExamResources | undefined;
+declare const __OG_CARD_BASE64__: string | undefined;
 
 type Env = { DB: D1Database; TOKEN_SHA256: string; EXAM?: string };
 const D1_MAX_BOUND_PARAMS = 100;
@@ -42,6 +44,11 @@ const questions = new Map(content.questions.map((q) => [q.id, q]));
 const topics = topicMap(content.syllabus);
 // 単体テストなどビルドを経ない実行では未定義になる。その場合 /guide は公開しない。
 const resources = typeof __RESOURCES__ === 'object' && __RESOURCES__ !== null ? __RESOURCES__ : null;
+// 起動時に一度だけ復号し、要求ごとの変換をなくす。未定義か空なら公開せず、0 バイトの画像を返さない。
+const ogCard =
+  typeof __OG_CARD_BASE64__ === 'string' && __OG_CARD_BASE64__
+    ? Uint8Array.from(atob(__OG_CARD_BASE64__), (char) => char.charCodeAt(0))
+    : null;
 const sitemapPaths = listSitemapPaths(content.syllabus, content.questions, resources ? ['/guide'] : []);
 const CONTENT_ROUTE = /^\/(q|topics)\/([A-Za-z0-9._-]+)(\/?)$/;
 // 単体テストなどビルドを経ない実行では未定義になる。
@@ -68,7 +75,7 @@ function baseHeaders(url: URL): Record<string, string> {
 export function publicCached(
   request: Request,
   url: URL,
-  body: string | (() => string),
+  body: string | Uint8Array<ArrayBuffer> | (() => string),
   type: string,
   etagKey: string,
   cacheControl = REVALIDATE_CACHE,
@@ -350,6 +357,9 @@ function handlePage(request: Request, url: URL): Response {
     cacheControl?: string,
     extra?: Record<string, string>,
   ): Response => publicCached(request, url, body, `${type}; charset=utf-8`, etagKey, cacheControl, extra);
+  // asset() は charset を付けるため、画像には使わない。
+  if (ogCard && url.pathname === OG_IMAGE.path)
+    return publicCached(request, url, ogCard, OG_IMAGE.type, 'og-card', STATIC_META_CACHE);
   switch (url.pathname) {
     case '/':
       return asset(__HTML__, 'text/html', 'html');

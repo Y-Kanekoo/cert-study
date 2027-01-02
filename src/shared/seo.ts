@@ -16,6 +16,9 @@ export const FORBIDDEN_LINK_SUBSTRINGS = [...NAV_LABELS, '学習', '模擬', '�
 /** 試験実施団体との関係を誤認させうる語 */
 export const FORBIDDEN_LEGAL_WORDS = ['公認', '認定', '準拠', '対応', '公式'] as const;
 
+/** OGP カードの唯一の定義。画像は scripts/og-card.ts がビルド時に作り、Worker に埋め込んで path で配信する */
+export const OG_IMAGE = { path: '/og-card.png', width: 1200, height: 630, type: 'image/png' } as const;
+
 export function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(
     /[&<>"']/g,

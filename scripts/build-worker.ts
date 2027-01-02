@@ -16,6 +16,7 @@ import {
   siteOrigin,
 } from '../src/shared/seo';
 import type { ExamConfig, Question, Syllabus } from '../src/shared/types';
+import { renderOgCard } from './og-card';
 
 // ファイルへ書き出さない純粋なビルド処理。dist/ への出力は scripts/build.ts が担う。
 export type BuildAssets = { appJs: string; appCss: string; html: string; sources: string };
@@ -117,6 +118,7 @@ export async function buildWorker(
     __MANIFEST__: JSON.stringify(renderManifest(config)),
     __SOURCES__: JSON.stringify(assets.sources),
     __CONTENT__: JSON.stringify({ exam: config, syllabus, questions: verified }),
+    __OG_CARD_BASE64__: JSON.stringify(Buffer.from(renderOgCard(config)).toString('base64')),
     __RESOURCES__: bundledResources ? JSON.stringify(bundledResources) : 'undefined',
   };
   const bundle = async (buildHash: string): Promise<Uint8Array> => {

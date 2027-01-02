@@ -5,6 +5,7 @@ import { exams, loadExam } from '../scripts/content';
 import {
   FORBIDDEN_LEGAL_WORDS,
   FORBIDDEN_LINK_SUBSTRINGS,
+  OG_IMAGE,
   buildHomeJsonLd,
   defaultDisclaimer,
   escapeHtml,
@@ -37,7 +38,7 @@ const revalidated = [
   '/sources.md',
   '/api/content',
 ] as const;
-const staticMeta = ['/robots.txt', '/sitemap.xml', '/llms.txt', '/icon.svg'] as const;
+const staticMeta = ['/robots.txt', '/sitemap.xml', '/llms.txt', '/icon.svg', OG_IMAGE.path] as const;
 const unknownPaths = [
   '/no-such-page',
   '/wp-admin',
