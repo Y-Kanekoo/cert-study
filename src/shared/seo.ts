@@ -16,6 +16,9 @@ export const FORBIDDEN_LINK_SUBSTRINGS = [...NAV_LABELS, '学習', '模擬', '�
 /** 試験実施団体との関係を誤認させうる語 */
 export const FORBIDDEN_LEGAL_WORDS = ['公認', '認定', '準拠', '対応', '公式'] as const;
 
+/** OGP カードの唯一の定義。画像は scripts/og-card.ts がビルド時に作り、Worker に埋め込んで path で配信する */
+export const OG_IMAGE = { path: '/og-card.png', width: 1200, height: 630, type: 'image/png' } as const;
+
 export function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(
     /[&<>"']/g,
@@ -63,6 +66,8 @@ export function defaultDisclaimer(exam: ExamConfig): string {
     `本アプリは${exam.name}の公開シラバス構成を参考に独自作成したオリジナル学習教材であり、試験実施団体とは無関係の独立したプロジェクトです。`
   );
 }
+export const ogImageUrl = (origin: string): string => `${origin}${OG_IMAGE.path}`;
+export const ogImageAlt = (exam: ExamConfig): string => `${exam.ogTitle ?? exam.appTitle}の紹介画像`;
 /** RFC 9110 の弱比較。CDN の圧縮で W/ が付いた ETag も一致とみなす */
 export function matchesIfNoneMatch(header: string | null, etag: string): boolean {
   if (!header) return false;

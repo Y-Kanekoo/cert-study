@@ -11,11 +11,15 @@ import {
 import {
   buildHomeJsonLd,
   escapeHtml,
+  OG_IMAGE,
+  ogImageAlt,
+  ogImageUrl,
   renderHomeBootFallback,
   safeJsonLd,
   siteOrigin,
 } from '../src/shared/seo';
 import type { ExamConfig, Question, Syllabus } from '../src/shared/types';
+import { renderOgCard } from './og-card';
 
 // ファイルへ書き出さない純粋なビルド処理。dist/ への出力は scripts/build.ts が担う。
 export type BuildAssets = { appJs: string; appCss: string; html: string; sources: string };
@@ -68,6 +72,11 @@ export function renderIndexHtml(
     OG_TITLE: escapeHtml(config.ogTitle ?? config.appTitle),
     DESCRIPTION: escapeHtml(config.seoDescription ?? config.appTitle),
     CANONICAL: escapeHtml(`${origin}/`),
+    OG_IMAGE: escapeHtml(ogImageUrl(origin)),
+    OG_IMAGE_TYPE: OG_IMAGE.type,
+    OG_IMAGE_WIDTH: String(OG_IMAGE.width),
+    OG_IMAGE_HEIGHT: String(OG_IMAGE.height),
+    OG_IMAGE_ALT: escapeHtml(ogImageAlt(config)),
     JSON_LD: safeJsonLd(buildHomeJsonLd(config, origin)),
     GUIDE_LINK: guideMode,
     INITIAL_HTML: renderHomeBootFallback(config, syllabus, questionCount, true, linkedTopicIds),
@@ -117,6 +126,7 @@ export async function buildWorker(
     __MANIFEST__: JSON.stringify(renderManifest(config)),
     __SOURCES__: JSON.stringify(assets.sources),
     __CONTENT__: JSON.stringify({ exam: config, syllabus, questions: verified }),
+    __OG_CARD_BASE64__: JSON.stringify(Buffer.from(renderOgCard(config)).toString('base64')),
     __RESOURCES__: bundledResources ? JSON.stringify(bundledResources) : 'undefined',
   };
   const bundle = async (buildHash: string): Promise<Uint8Array> => {

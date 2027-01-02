@@ -5,6 +5,7 @@ import { exams, loadExam } from '../scripts/content';
 import {
   FORBIDDEN_LEGAL_WORDS,
   FORBIDDEN_LINK_SUBSTRINGS,
+  OG_IMAGE,
   buildHomeJsonLd,
   defaultDisclaimer,
   escapeHtml,
@@ -37,7 +38,7 @@ const revalidated = [
   '/sources.md',
   '/api/content',
 ] as const;
-const staticMeta = ['/robots.txt', '/sitemap.xml', '/llms.txt', '/icon.svg'] as const;
+const staticMeta = ['/robots.txt', '/sitemap.xml', '/llms.txt', '/icon.svg', OG_IMAGE.path] as const;
 const unknownPaths = [
   '/no-such-page',
   '/wp-admin',
@@ -92,7 +93,7 @@ describe.each(exams)('%s の公開ページ', (exam) => {
     expect(attribute(html, /<link rel="canonical" href="([^"]*)"/)).toBe(`${config.publicUrl}/`);
     expect(attribute(html, /property="og:url" content="([^"]*)"/)).toBe(`${config.publicUrl}/`);
     expect(attribute(html, /property="og:title" content="([^"]*)"/)).toBe(config.ogTitle);
-    expect(attribute(html, /name="twitter:card" content="([^"]*)"/)).toBe('summary');
+    expect(attribute(html, /name="twitter:card" content="([^"]*)"/)).toBe('summary_large_image');
     expect(html).toContain('<link rel="icon" href="/icon.svg" type="image/svg+xml" />');
     expect(html).not.toMatch(/__[A-Z_]+__/);
     const scripts = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];

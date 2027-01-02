@@ -12,7 +12,7 @@ import {
   watchCsp,
 } from './fixtures';
 import { baseURL, exams } from './targets';
-import { FORBIDDEN_LEGAL_WORDS, FORBIDDEN_LINK_SUBSTRINGS } from '../src/shared/seo';
+import { FORBIDDEN_LEGAL_WORDS, FORBIDDEN_LINK_SUBSTRINGS, OG_IMAGE, ogImageAlt } from '../src/shared/seo';
 
 for (const exam of exams) {
   test.describe(`${exam} 公開ページと SEO`, () => {
@@ -254,3 +254,60 @@ for (const exam of exams) {
     });
   });
 }
+
+for (const exam of exams)
+  test(`${exam} の OGP カードを配信し、全種類のページが参照する @smoke`, async ({ page, request }) => {
+    const { exam: config, questions } = await contentFor(request, exam);
+    const url = `${baseURL(exam)}${OG_IMAGE.path}`;
+    const security = {
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'content-security-policy': expect.stringContaining("default-src 'self'"),
+    };
+    const card = await request.get(url);
+    expect(card.status()).toBe(200);
+    expect(card.headers()).toMatchObject({
+      ...security,
+      'content-type': 'image/png',
+      'cache-control': 'public, max-age=3600',
+    });
+    const head = await request.head(url);
+    expect([head.status(), head.headers()['content-type'], (await head.body()).length]).toEqual([
+      200,
+      'image/png',
+      0,
+    ]);
+    const cached = await request.get(url, { headers: { 'If-None-Match': card.headers().etag } });
+    expect(cached.status()).toBe(304);
+    const post = await request.post(url);
+    expect(post.status()).toBe(405);
+    expect(post.headers()).toMatchObject({ ...security, allow: 'GET, HEAD', 'cache-control': 'no-store' });
+
+    const cspViolations = await watchCsp(page);
+    const tags = {
+      'og:image': `${config.publicUrl}${OG_IMAGE.path}`,
+      'og:image:type': 'image/png',
+      'og:image:width': '1200',
+      'og:image:height': '630',
+      'og:image:alt': ogImageAlt(config),
+      'twitter:card': 'summary_large_image',
+      'twitter:image': `${config.publicUrl}${OG_IMAGE.path}`,
+      'twitter:image:alt': ogImageAlt(config),
+    };
+    for (const path of ['/', '/guide', `/q/${questions[0].id}`, `/topics/${questions[0].topic}`]) {
+      await page.goto(`${baseURL(exam)}${path}`);
+      for (const [name, content] of Object.entries(tags))
+        await expect(
+          page.locator(`meta[property="${name}"], meta[name="${name}"]`),
+          `${path} ${name}`,
+        ).toHaveAttribute('content', content);
+    }
+    const size = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }, OG_IMAGE.path);
+    expect(size).toEqual([1200, 630]);
+    expect(await cspViolations()).toEqual([]);
+  });
