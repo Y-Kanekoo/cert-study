@@ -1,6 +1,6 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import { buildWorker, loadAssets } from '../scripts/build-worker';
+import { buildWorker, loadAssets, renderIndexHtml } from '../scripts/build-worker';
 import { exams, loadExam } from '../scripts/content';
 import {
   createCanvas,
@@ -11,7 +11,17 @@ import {
   renderOgCard,
   textWidth,
 } from '../scripts/og-card';
-import { OG_IMAGE, renderIconSvg } from '../src/shared/seo';
+import { topicMap } from '../src/shared/content';
+import {
+  FORBIDDEN_LEGAL_WORDS,
+  OG_IMAGE,
+  ogImageAlt,
+  renderIconSvg,
+  renderNotFoundHtml,
+} from '../src/shared/seo';
+import type { ExamConfig, ExamId } from '../src/shared/types';
+import { renderGuidePage } from '../src/worker/guide';
+import { renderQuestionPage, renderTopicPage } from '../src/worker/ssr';
 
 type Fetch = (request: Request, env: { DB: D1Database; TOKEN_SHA256: string }) => Promise<Response>;
 
@@ -52,6 +62,27 @@ function contrast(a: readonly number[], b: readonly number[]): number {
     })
     .sort((x, y) => x - y);
   return (light + 0.05) / (dark + 0.05);
+}
+const metaTags = (html: string): Record<string, string> =>
+  Object.fromEntries(
+    [...html.matchAll(/<meta (?:property|name)="((?:og|twitter):[^"]+)" content="([^"]*)" \/>/g)].map(
+      ([, key, value]) => [key, value],
+    ),
+  );
+/** OGP を出す 4 種類のページ */
+async function renderPages(exam: ExamId, override: Partial<ExamConfig> = {}): Promise<[string, string][]> {
+  const [{ html }, loaded] = await Promise.all([loadAssets(), loadExam(exam)]);
+  const { syllabus, questions, resources } = loaded;
+  const config = { ...loaded.config, ...override };
+  const content = { exam: config, syllabus, questions };
+  const topics = topicMap(syllabus);
+  const [question] = questions;
+  return [
+    ['/', renderIndexHtml(html, config, syllabus, questions.length)],
+    ['/guide', renderGuidePage(resources!, content, config.publicUrl, topics)],
+    ['/q/:id', renderQuestionPage(question, content, config.publicUrl, topics)],
+    ['/topics/:id', renderTopicPage(topics.get(question.topic)!, content, config.publicUrl, topics)],
+  ];
 }
 
 describe.each(exams)('%s の OGP カード', (exam) => {
@@ -115,12 +146,33 @@ describe.each(exams)('%s の OGP カード', (exam) => {
     const all = texts.map(({ text }) => text).join('\n');
     expect(all).toContain('INDEPENDENT STUDY PROJECT');
     expect(all).not.toMatch(/OFFICIAL|CERTIFIED|ACCREDITED|AUTHORIZED|ENDORSED|APPROVED/);
+    for (const word of FORBIDDEN_LEGAL_WORDS) expect(ogImageAlt(config)).not.toContain(word);
   });
   it('描いた文字はすべて背景とのコントラスト比が 4.5 以上になる', async () => {
     const { texts } = rasterizeOgCard((await loadExam(exam)).config);
     expect(texts.length).toBeGreaterThanOrEqual(9);
     for (const { text, color, background } of texts)
       expect(contrast(color, background), text).toBeGreaterThanOrEqual(4.5);
+  });
+  it('トップ・ガイド・問題・分野のページが同じ画像情報を出し、404 は出さない', async () => {
+    const { config } = await loadExam(exam);
+    for (const [path, html] of await renderPages(exam))
+      expect(metaTags(html), path).toMatchObject({
+        'og:image': `${config.publicUrl}${OG_IMAGE.path}`,
+        'og:image:type': 'image/png',
+        'og:image:width': '1200',
+        'og:image:height': '630',
+        'og:image:alt': ogImageAlt(config),
+        'twitter:card': 'summary_large_image',
+        'twitter:image': `${config.publicUrl}${OG_IMAGE.path}`,
+        'twitter:image:alt': ogImageAlt(config),
+      });
+    for (const [path, html] of await renderPages(exam, { ogTitle: '"><script>&' })) {
+      const tags = metaTags(html);
+      for (const key of ['og:image:alt', 'twitter:image:alt'])
+        expect(tags[key], `${path} ${key}`).toBe('&quot;&gt;&lt;script&gt;&amp;の紹介画像');
+    }
+    expect(renderNotFoundHtml(config)).not.toMatch(/og:|twitter:|rel="canonical"/);
   });
   it('Worker に画像だけを 1 回埋め込み、アイコンと同じ規則で配信する', async () => {
     const content = await loadExam(exam);

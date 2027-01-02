@@ -1,6 +1,14 @@
 import { formatTopicLabel, inSubtree, topicMap, topicQuestionCounts, walkSyllabus } from '../shared/content';
 import { choiceLabel } from '../shared/grading';
-import { escapeHtml, renderLegalFooter, safeJsonLd, truncateText } from '../shared/seo';
+import {
+  escapeHtml,
+  OG_IMAGE,
+  ogImageAlt,
+  ogImageUrl,
+  renderLegalFooter,
+  safeJsonLd,
+  truncateText,
+} from '../shared/seo';
 import type { ExamConfig, ExamId, Question, Syllabus, SyllabusNode } from '../shared/types';
 
 // 公開ページの HTML を作る純関数群。通信・D1・リクエスト情報には依存しない。
@@ -100,6 +108,8 @@ export function renderSsrPage(
   const url = `${origin}${crumbs.at(-1)!.path}`;
   const title = escapeHtml(page.title);
   const description = escapeHtml(page.description);
+  const image = escapeHtml(ogImageUrl(origin));
+  const imageAlt = escapeHtml(ogImageAlt(exam));
   const jsonLd = safeJsonLd({
     '@context': 'https://schema.org',
     '@graph': [
@@ -139,9 +149,16 @@ export function renderSsrPage(
     <meta property="og:title" content="${title}" />
     <meta property="og:description" content="${description}" />
     <meta property="og:url" content="${escapeHtml(url)}" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="${image}" />
+    <meta property="og:image:type" content="${OG_IMAGE.type}" />
+    <meta property="og:image:width" content="${OG_IMAGE.width}" />
+    <meta property="og:image:height" content="${OG_IMAGE.height}" />
+    <meta property="og:image:alt" content="${imageAlt}" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${title}" />
     <meta name="twitter:description" content="${description}" />
+    <meta name="twitter:image" content="${image}" />
+    <meta name="twitter:image:alt" content="${imageAlt}" />
     <title>${title}</title>
     <script type="application/ld+json">${jsonLd}</script>
   </head>
