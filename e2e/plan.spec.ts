@@ -22,25 +22,16 @@ const PUBLIC_ORIGIN = 'https://ap-study.ykanekoo.workers.dev';
 /** 科目A 最終日まで 40 日、科目B 最終日まで 64 日 */
 const NOW = '2027-01-10T12:00:00+09:00';
 
+/** 固定した時刻ごとに 1 つだけ立て、このファイルの最後に止める */
+const servers = new Map<string, FixedServer>();
+async function serverAt(now: string): Promise<string> {
+  const server = servers.get(now) ?? (await startFixedServer('ap', now));
+  servers.set(now, server);
+  return server.url;
+}
 /** サーバーとブラウザの時計を同じ時刻にそろえる */
-const test = base.extend<
-  { openAt: (now: string, path: string) => Promise<string> },
-  { serverAt: (now: string) => Promise<string> }
->({
-  serverAt: [
-    // eslint-disable-next-line no-empty-pattern
-    async ({}, use) => {
-      const servers = new Map<string, FixedServer>();
-      await use(async (now) => {
-        const server = servers.get(now) ?? (await startFixedServer('ap', now));
-        servers.set(now, server);
-        return server.url;
-      });
-      await Promise.all([...servers.values()].map((server) => server.stop()));
-    },
-    { scope: 'worker' },
-  ],
-  openAt: async ({ page, serverAt }, use) => {
+const test = base.extend<{ openAt: (now: string, path: string) => Promise<string> }>({
+  openAt: async ({ page }, use) => {
     await use(async (now, path) => {
       const url = await serverAt(now);
       await page.clock.setFixedTime(new Date(now));
@@ -48,6 +39,10 @@ const test = base.extend<
       return url;
     });
   },
+});
+test.afterAll(async () => {
+  await Promise.all([...servers.values()].map((server) => server.stop()));
+  servers.clear();
 });
 
 const pathOf = (page: Page): string => page.url().slice(new URL(page.url()).origin.length);
@@ -584,7 +579,6 @@ test.describe('合格プランナー', () => {
   test('E11: 既存の直接起動を優先し、模擬試験中に始めてもタイマーを残さない @smoke', async ({
     page,
     request,
-    serverAt,
   }) => {
     const url = await serverAt(NOW);
     const content = await contentFor(request, 'ap');
@@ -619,10 +613,7 @@ test.describe('合格プランナー', () => {
     await expect(page.getByRole('heading', { name: '弱点トピック' })).toBeVisible();
   });
 
-  test('E12: JavaScript が無効でも日程・既定の計画・演習リンクを使える @smoke', async ({
-    browser,
-    serverAt,
-  }) => {
+  test('E12: JavaScript が無効でも日程・既定の計画・演習リンクを使える @smoke', async ({ browser }) => {
     const url = await serverAt(NOW);
     const { context, page } = await otherUser(browser, NOW, { javaScriptEnabled: false });
     try {
